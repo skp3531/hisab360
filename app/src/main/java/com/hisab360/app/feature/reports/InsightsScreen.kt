@@ -4,9 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -156,27 +158,32 @@ fun InsightsScreen(
             }
         }
 
-        // Top 3 Summary Metrics
+        // Top 3 Summary Metrics (equal height, clean single-line labels)
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 SummaryCard(
-                    title = "Monthly Income",
+                    title = "Income",
                     value = MoneyFormatter.formatCompactInr(snap.incomePaise),
                     valueColor = HisabTheme.colors.income,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
                 SummaryCard(
-                    title = "Monthly Expenses",
+                    title = "Expenses",
                     value = MoneyFormatter.formatCompactInr(snap.expensePaise),
                     valueColor = HisabTheme.colors.expense,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
                 SummaryCard(
-                    title = "Monthly Surplus",
+                    title = "Surplus",
                     value = MoneyFormatter.formatCompactInr(snap.netSavingsPaise),
                     supportingText = "${snap.savingsRatePercent}% saved",
                     valueColor = if (snap.netSavingsPaise >= 0L) HisabTheme.colors.income else HisabTheme.colors.expense,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
         }
@@ -199,7 +206,9 @@ fun InsightsScreen(
                             progress = { (snap.incomePaise.toFloat() / maxBar.toFloat()).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(8.dp)),
                             color = HisabTheme.colors.income,
-                            trackColor = HisabTheme.colors.surfaceMuted
+                            trackColor = HisabTheme.colors.surfaceMuted,
+                            gapSize = 0.dp,
+                            drawStopIndicator = {}
                         )
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -211,7 +220,9 @@ fun InsightsScreen(
                             progress = { (snap.expensePaise.toFloat() / maxBar.toFloat()).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(8.dp)),
                             color = HisabTheme.colors.expense,
-                            trackColor = HisabTheme.colors.surfaceMuted
+                            trackColor = HisabTheme.colors.surfaceMuted,
+                            gapSize = 0.dp,
+                            drawStopIndicator = {}
                         )
                     }
                 }

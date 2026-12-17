@@ -107,12 +107,22 @@ fun HisabMainScaffold(
                                 selected = selected,
                                 alwaysShowLabel = true,
                                 onClick = {
-                                    navController.navigate(tab.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
+                                    if (tab == HisabTab.Home) {
+                                        val returnedHome = navController.popBackStack(HisabTab.Home.route, inclusive = false)
+                                        if (!returnedHome) {
+                                            navController.navigate(HisabTab.Home.route) {
+                                                popUpTo(0) { inclusive = true }
+                                                launchSingleTop = true
+                                            }
                                         }
-                                        launchSingleTop = true
-                                        restoreState = true
+                                    } else {
+                                        navController.navigate(tab.route) {
+                                            popUpTo(navController.graph.findStartDestination().id) {
+                                                saveState = false
+                                            }
+                                            launchSingleTop = true
+                                            restoreState = false
+                                        }
                                     }
                                 },
                                 icon = { Icon(icon, contentDescription = tab.label) },

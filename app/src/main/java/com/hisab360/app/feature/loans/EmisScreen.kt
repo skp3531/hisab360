@@ -86,9 +86,6 @@ fun EmisScreen(
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 },
-                actions = {
-                    TextButton(onClick = { showAddLoan = true }) { Text("+ Add Loan") }
-                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = HisabTheme.colors.background)
             )
         }

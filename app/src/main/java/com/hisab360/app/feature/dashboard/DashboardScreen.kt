@@ -417,7 +417,9 @@ private fun HorizontalComparisonBar(
                 .height(8.dp)
                 .clip(RoundedCornerShape(8.dp)),
             color = barColor,
-            trackColor = HisabTheme.colors.surfaceMuted
+            trackColor = HisabTheme.colors.surfaceMuted,
+            gapSize = 0.dp,
+            drawStopIndicator = {}
         )
     }
 }

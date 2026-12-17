@@ -112,15 +112,17 @@ fun ActivityScreen(
                 OutlinedButton(
                     onClick = onOpenStatementImport,
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Outlined.UploadFile, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("Import Statement", maxLines = 1)
+                    Text("Import File", maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = viewModel::scanRecentSms,
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Outlined.Sms, contentDescription = null)
