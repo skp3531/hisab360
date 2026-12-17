@@ -1,0 +1,765 @@
+package com.hisab360.app.domain.accounting
+
+import com.hisab360.app.core.database.HisabDatabase
+import com.hisab360.app.core.database.LedgerAccountType
+import com.hisab360.app.core.database.SyncOpType
+import com.hisab360.app.core.database.SyncState
+import com.hisab360.app.core.database.TransactionType
+import com.hisab360.app.core.database.VerificationStatus
+import com.hisab360.app.core.database.entity.AuditEventEntity
+import com.hisab360.app.core.database.entity.JournalEntryEntity
+import com.hisab360.app.core.database.entity.JournalLineEntity
+import com.hisab360.app.core.database.entity.LedgerAccountEntity
+import com.hisab360.app.core.database.entity.SyncOperationEntity
+import com.hisab360.app.core.database.entity.TransactionEntity
+import com.hisab360.app.core.utilities.DateTimeUtils
+import com.hisab360.app.core.utilities.UuidProvider
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import javax.inject.Inject
+import javax.inject.Singleton
+import androidx.room.withTransaction
+
+data class PostingRequest(
+    val userId: String,
+    val deviceId: String,
+    val transaction: TransactionEntity,
+    val idempotencyKey: String = "txn:${transaction.id}",
+    val loanPrincipalPaise: Long = 0L,
+    val loanInterestPaise: Long = 0L,
+    val loanFeesPaise: Long = 0L
+)
+
+data class JournalLineSpec(
+    val ledgerAccountId: String,
+    val debitPaise: Long,
+    val creditPaise: Long,
+    val memo: String
+)
+
+/**
+ * Enforces strict double-entry accounting across all financial flows.
+ * Every posted entry runs inside a Room database transaction and guarantees
+ * totalDebitsPaise == totalCreditsPaise > 0.
+ */
+@Singleton
+class DoubleEntryAccountingEngine @Inject constructor(
+    private val db: HisabDatabase
+) {
+    private val ledgerDao = db.ledgerDao()
+    private val accountDao = db.accountDao()
+    private val cardDao = db.creditCardDao()
+    private val transactionDao = db.transactionDao()
+    private val auditDao = db.auditDao()
+    private val syncDao = db.syncOperationDao()
+
+    suspend fun postOpeningBalance(
+        userId: String,
+        deviceId: String,
+        accountId: String,
+        accountName: String,
+        openingBalancePaise: Long,
+        openingDateEpochMillis: Long
+    ) {
+        if (openingBalancePaise == 0L) return
+        val now = DateTimeUtils.nowEpochMillis()
+        val idempotencyKey = "opening:$accountId"
+
+        db.withTransaction {
+            val existing = ledgerDao.getEntryByIdempotencyKey(userId, idempotencyKey)
+            if (existing != null) return@withTransaction
+
+            val assetLedger = ensureAssetLedger(userId, accountId, accountName, now)
+            val equityLedger = ensureSystemLedger(
+                userId = userId,
+                code = "EQUITY:OPENING_BALANCE",
+                name = "Opening Balance Equity",
+                type = LedgerAccountType.EQUITY,
+                now = now
+            )
+
+            val absAmount = kotlin.math.abs(openingBalancePaise)
+            val lines = if (openingBalancePaise > 0) {
+                listOf(
+                    JournalLineSpec(assetLedger.id, absAmount, 0L, "Opening balance asset"),
+                    JournalLineSpec(equityLedger.id, 0L, absAmount, "Opening balance equity")
+                )
+            } else {
+                listOf(
+                    JournalLineSpec(equityLedger.id, absAmount, 0L, "Opening overdraft equity"),
+                    JournalLineSpec(assetLedger.id, 0L, absAmount, "Opening overdraft balance")
+                )
+            }
+
+            persistBalancedEntry(
+                userId = userId,
+                deviceId = deviceId,
+                transactionId = null,
+                idempotencyKey = idempotencyKey,
+                entryDate = openingDateEpochMillis,
+                description = "Opening balance for $accountName",
+                isReversal = false,
+                reversesEntryId = null,
+                lineSpecs = lines,
+                now = now
+            )
+        }
+    }
+
+    suspend fun postTransaction(request: PostingRequest): TransactionEntity {
+        val txn = request.transaction
+        require(txn.amountPaise > 0L) { "Transaction amount must be positive" }
+        val now = DateTimeUtils.nowEpochMillis()
+
+        return db.withTransaction {
+            val existingEntry = ledgerDao.getEntryByIdempotencyKey(request.userId, request.idempotencyKey)
+            if (existingEntry != null) {
+                return@withTransaction transactionDao.getById(txn.id) ?: txn
+            }
+
+            transactionDao.upsert(txn)
+
+            val lines = buildJournalLinesForTransaction(
+                userId = request.userId,
+                txn = txn,
+                loanPrincipalPaise = request.loanPrincipalPaise,
+                loanInterestPaise = request.loanInterestPaise,
+                loanFeesPaise = request.loanFeesPaise,
+                now = now
+            )
+
+            persistBalancedEntry(
+                userId = request.userId,
+                deviceId = request.deviceId,
+                transactionId = txn.id,
+                idempotencyKey = request.idempotencyKey,
+                entryDate = txn.effectiveAt,
+                description = "${txn.type.name}: ${txn.merchant.ifBlank { txn.categoryName }}",
+                isReversal = false,
+                reversesEntryId = null,
+                lineSpecs = lines,
+                now = now
+            )
+
+            applyEntityBalanceUpdates(txn, sign = 1L, now = now)
+            enqueueTransactionSync(txn, now)
+            auditDao.insert(
+                AuditEventEntity(
+                    id = UuidProvider.newUuid(),
+                    userId = request.userId,
+                    entityType = "transaction",
+                    entityId = txn.id,
+                    action = "POSTED_${txn.type.name}",
+                    summary = "Posted ${txn.type.name} of ${txn.amountPaise} paise",
+                    deviceId = request.deviceId,
+                    createdAt = now
+                )
+            )
+            txn
+        }
+    }
+
+    suspend fun reverseTransaction(
+        userId: String,
+        deviceId: String,
+        transactionId: String,
+        reason: String
+    ): TransactionEntity {
+        val now = DateTimeUtils.nowEpochMillis()
+        return db.withTransaction {
+            val original = transactionDao.getById(transactionId)
+                ?: error("Transaction $transactionId not found")
+            require(original.verificationStatus != VerificationStatus.REVERSED) {
+                "Transaction $transactionId is already reversed"
+            }
+
+            val originalEntries = ledgerDao.getEntriesForTransaction(transactionId)
+            val originalEntry = originalEntries.firstOrNull { !it.isReversal }
+                ?: error("No original journal entry found for $transactionId")
+
+            val originalLines = ledgerDao.getLinesForEntry(originalEntry.id)
+            val reversedLines = originalLines.map { line ->
+                JournalLineSpec(
+                    ledgerAccountId = line.ledgerAccountId,
+                    debitPaise = line.creditPaise,
+                    creditPaise = line.debitPaise,
+                    memo = "Reversal: ${line.memo}"
+                )
+            }
+
+            val reversalTxn = original.copy(
+                id = UuidProvider.newUuid(),
+                type = TransactionType.REFUND,
+                description = "Reversal of ${original.id.take(8)}: $reason",
+                effectiveAt = now,
+                reversedTransactionId = original.id,
+                verificationStatus = VerificationStatus.VERIFIED,
+                createdAt = now,
+                updatedAt = now,
+                syncState = SyncState.PENDING,
+                version = 1L
+            )
+            transactionDao.upsert(reversalTxn)
+            transactionDao.updateVerificationStatus(original.id, VerificationStatus.REVERSED, now)
+
+            persistBalancedEntry(
+                userId = userId,
+                deviceId = deviceId,
+                transactionId = reversalTxn.id,
+                idempotencyKey = "reversal:${original.id}",
+                entryDate = now,
+                description = "Reversal: $reason",
+                isReversal = true,
+                reversesEntryId = originalEntry.id,
+                lineSpecs = reversedLines,
+                now = now
+            )
+
+            applyEntityBalanceUpdates(original, sign = -1L, now = now)
+            enqueueTransactionSync(reversalTxn, now)
+            auditDao.insert(
+                AuditEventEntity(
+                    id = UuidProvider.newUuid(),
+                    userId = userId,
+                    entityType = "transaction",
+                    entityId = original.id,
+                    action = "REVERSED",
+                    summary = "Reversed transaction ${original.id}: $reason",
+                    deviceId = deviceId,
+                    createdAt = now
+                )
+            )
+            reversalTxn
+        }
+    }
+
+    suspend fun postCardEmiConversion(
+        userId: String,
+        deviceId: String,
+        creditCardId: String,
+        cardName: String,
+        planId: String,
+        principalPaise: Long,
+        processingFeePaise: Long,
+        conversionDateMillis: Long
+    ) {
+        val now = DateTimeUtils.nowEpochMillis()
+        val idempotencyKey = "card_emi_conv:$planId"
+        db.withTransaction {
+            if (ledgerDao.getEntryByIdempotencyKey(userId, idempotencyKey) != null) return@withTransaction
+
+            val cardLiability = ensureCardLiabilityLedger(userId, creditCardId, cardName, now)
+            val cardEmiLiability = ensureSystemLedger(
+                userId = userId,
+                code = "LIAB:CARD_EMI:$creditCardId",
+                name = "$cardName EMI Liability",
+                type = LedgerAccountType.LIABILITY,
+                now = now,
+                linkedEntityId = planId,
+                linkedEntityKind = "CARD_EMI"
+            )
+
+            val lines = mutableListOf(
+                JournalLineSpec(
+                    ledgerAccountId = cardLiability.id,
+                    debitPaise = principalPaise,
+                    creditPaise = 0L,
+                    memo = "Reclassify retail card balance to EMI plan"
+                ),
+                JournalLineSpec(
+                    ledgerAccountId = cardEmiLiability.id,
+                    debitPaise = 0L,
+                    creditPaise = principalPaise,
+                    memo = "Card EMI principal liability"
+                )
+            )
+
+            if (processingFeePaise > 0L) {
+                val feeExpense = ensureSystemLedger(
+                    userId = userId,
+                    code = "EXP:PROCESSING_FEES",
+                    name = "EMI & Bank Processing Fees",
+                    type = LedgerAccountType.EXPENSE,
+                    now = now
+                )
+                lines += JournalLineSpec(
+                    ledgerAccountId = feeExpense.id,
+                    debitPaise = processingFeePaise,
+                    creditPaise = 0L,
+                    memo = "Card EMI conversion processing fee"
+                )
+                lines += JournalLineSpec(
+                    ledgerAccountId = cardLiability.id,
+                    debitPaise = 0L,
+                    creditPaise = processingFeePaise,
+                    memo = "Processing fee charged to card"
+                )
+                cardDao.applyOutstandingDelta(creditCardId, processingFeePaise, now)
+            }
+
+            persistBalancedEntry(
+                userId = userId,
+                deviceId = deviceId,
+                transactionId = null,
+                idempotencyKey = idempotencyKey,
+                entryDate = conversionDateMillis,
+                description = "Credit card EMI conversion ($cardName)",
+                isReversal = false,
+                reversesEntryId = null,
+                lineSpecs = lines,
+                now = now
+            )
+        }
+    }
+
+    suspend fun getTrialBalanceSummary(userId: String): Pair<Long, Long> {
+        val lines = ledgerDao.getAllLines(userId)
+        val totalDebits = lines.sumOf { it.debitPaise }
+        val totalCredits = lines.sumOf { it.creditPaise }
+        return totalDebits to totalCredits
+    }
+
+    private suspend fun buildJournalLinesForTransaction(
+        userId: String,
+        txn: TransactionEntity,
+        loanPrincipalPaise: Long,
+        loanInterestPaise: Long,
+        loanFeesPaise: Long,
+        now: Long
+    ): List<JournalLineSpec> {
+        val amount = txn.amountPaise
+        return when (txn.type) {
+            TransactionType.INCOME -> {
+                val destId = requireNotNull(txn.destinationAccountId) { "Income requires destination account" }
+                val destAcc = accountDao.getById(destId)
+                val assetLedger = ensureAssetLedger(userId, destId, destAcc?.name ?: "Bank Account", now)
+                val incomeLedger = ensureSystemLedger(
+                    userId,
+                    "INC:${txn.categoryName.uppercase().replace(' ', '_')}",
+                    "Income - ${txn.categoryName}",
+                    LedgerAccountType.INCOME,
+                    now
+                )
+                listOf(
+                    JournalLineSpec(assetLedger.id, amount, 0L, "Income received"),
+                    JournalLineSpec(incomeLedger.id, 0L, amount, txn.categoryName)
+                )
+            }
+
+            TransactionType.EXPENSE -> {
+                val expenseLedger = ensureSystemLedger(
+                    userId,
+                    "EXP:${txn.categoryName.uppercase().replace(' ', '_')}",
+                    "Expense - ${txn.categoryName}",
+                    LedgerAccountType.EXPENSE,
+                    now
+                )
+                val creditLedger = if (txn.creditCardId != null) {
+                    val card = cardDao.getCardById(txn.creditCardId)
+                    ensureCardLiabilityLedger(userId, txn.creditCardId, card?.nickname ?: "Credit Card", now)
+                } else {
+                    val srcId = requireNotNull(txn.sourceAccountId) { "Expense requires source account or card" }
+                    val srcAcc = accountDao.getById(srcId)
+                    ensureAssetLedger(userId, srcId, srcAcc?.name ?: "Account", now)
+                }
+                listOf(
+                    JournalLineSpec(expenseLedger.id, amount, 0L, txn.categoryName),
+                    JournalLineSpec(creditLedger.id, 0L, amount, "Payment source")
+                )
+            }
+
+            TransactionType.TRANSFER -> {
+                val srcId = requireNotNull(txn.sourceAccountId) { "Transfer requires source account" }
+                val destId = requireNotNull(txn.destinationAccountId) { "Transfer requires destination account" }
+                require(srcId != destId) { "Source and destination accounts cannot be identical" }
+                val srcAcc = accountDao.getById(srcId)
+                val destAcc = accountDao.getById(destId)
+                val srcLedger = ensureAssetLedger(userId, srcId, srcAcc?.name ?: "Source Account", now)
+                val destLedger = ensureAssetLedger(userId, destId, destAcc?.name ?: "Destination Account", now)
+                listOf(
+                    JournalLineSpec(destLedger.id, amount, 0L, "Transfer in"),
+                    JournalLineSpec(srcLedger.id, 0L, amount, "Transfer out")
+                )
+            }
+
+            TransactionType.REFUND -> {
+                val expenseOffsetLedger = ensureSystemLedger(
+                    userId,
+                    "EXP:${txn.categoryName.uppercase().replace(' ', '_')}",
+                    "Expense - ${txn.categoryName}",
+                    LedgerAccountType.EXPENSE,
+                    now
+                )
+                val debitLedger = if (txn.creditCardId != null) {
+                    val card = cardDao.getCardById(txn.creditCardId)
+                    ensureCardLiabilityLedger(userId, txn.creditCardId, card?.nickname ?: "Credit Card", now)
+                } else {
+                    val destId = requireNotNull(txn.destinationAccountId ?: txn.sourceAccountId) {
+                        "Refund requires destination account or credit card"
+                    }
+                    val destAcc = accountDao.getById(destId)
+                    ensureAssetLedger(userId, destId, destAcc?.name ?: "Account", now)
+                }
+                listOf(
+                    JournalLineSpec(debitLedger.id, amount, 0L, "Refund received"),
+                    JournalLineSpec(expenseOffsetLedger.id, 0L, amount, "Expense offset / refund")
+                )
+            }
+
+            TransactionType.CREDIT_CARD_PURCHASE -> {
+                val cardId = requireNotNull(txn.creditCardId) { "Card purchase requires creditCardId" }
+                val card = cardDao.getCardById(cardId)
+                val cardLedger = ensureCardLiabilityLedger(userId, cardId, card?.nickname ?: "Credit Card", now)
+                val expenseLedger = ensureSystemLedger(
+                    userId,
+                    "EXP:${txn.categoryName.uppercase().replace(' ', '_')}",
+                    "Expense - ${txn.categoryName}",
+                    LedgerAccountType.EXPENSE,
+                    now
+                )
+                listOf(
+                    JournalLineSpec(expenseLedger.id, amount, 0L, "Credit card purchase"),
+                    JournalLineSpec(cardLedger.id, 0L, amount, "Card liability increased")
+                )
+            }
+
+            TransactionType.CREDIT_CARD_PAYMENT -> {
+                val srcId = requireNotNull(txn.sourceAccountId) { "Card payment requires bank sourceAccountId" }
+                val cardId = requireNotNull(txn.creditCardId) { "Card payment requires creditCardId" }
+                val srcAcc = accountDao.getById(srcId)
+                val card = cardDao.getCardById(cardId)
+                val assetLedger = ensureAssetLedger(userId, srcId, srcAcc?.name ?: "Bank", now)
+                val cardLedger = ensureCardLiabilityLedger(userId, cardId, card?.nickname ?: "Credit Card", now)
+                listOf(
+                    JournalLineSpec(cardLedger.id, amount, 0L, "Card bill settled"),
+                    JournalLineSpec(assetLedger.id, 0L, amount, "Bank payment for card bill")
+                )
+            }
+
+            TransactionType.LOAN_DISBURSEMENT -> {
+                val destId = requireNotNull(txn.destinationAccountId) { "Loan disbursement requires destination account" }
+                val loanId = requireNotNull(txn.loanId) { "Loan disbursement requires loanId" }
+                val destAcc = accountDao.getById(destId)
+                val assetLedger = ensureAssetLedger(userId, destId, destAcc?.name ?: "Bank", now)
+                val loanLedger = ensureLoanLiabilityLedger(userId, loanId, txn.merchant.ifBlank { "Loan" }, now)
+                listOf(
+                    JournalLineSpec(assetLedger.id, amount, 0L, "Loan proceeds credited"),
+                    JournalLineSpec(loanLedger.id, 0L, amount, "Loan principal liability")
+                )
+            }
+
+            TransactionType.LOAN_PAYMENT -> {
+                val srcId = requireNotNull(txn.sourceAccountId) { "Loan payment requires sourceAccountId" }
+                val loanId = requireNotNull(txn.loanId) { "Loan payment requires loanId" }
+                val srcAcc = accountDao.getById(srcId)
+                val assetLedger = ensureAssetLedger(userId, srcId, srcAcc?.name ?: "Bank", now)
+                val loanLedger = ensureLoanLiabilityLedger(userId, loanId, txn.merchant.ifBlank { "Loan" }, now)
+
+                val principal = if (loanPrincipalPaise + loanInterestPaise + loanFeesPaise == amount) {
+                    loanPrincipalPaise
+                } else {
+                    amount
+                }
+                val interest = if (loanPrincipalPaise + loanInterestPaise + loanFeesPaise == amount) {
+                    loanInterestPaise
+                } else {
+                    0L
+                }
+                val fees = if (loanPrincipalPaise + loanInterestPaise + loanFeesPaise == amount) {
+                    loanFeesPaise
+                } else {
+                    0L
+                }
+
+                val lines = mutableListOf<JournalLineSpec>()
+                if (principal > 0L) {
+                    lines += JournalLineSpec(loanLedger.id, principal, 0L, "Loan principal repayment")
+                }
+                if (interest > 0L) {
+                    val interestLedger = ensureSystemLedger(
+                        userId, "EXP:LOAN_INTEREST", "Loan Interest Expense", LedgerAccountType.EXPENSE, now
+                    )
+                    lines += JournalLineSpec(interestLedger.id, interest, 0L, "Loan interest expense")
+                }
+                if (fees > 0L) {
+                    val feeLedger = ensureSystemLedger(
+                        userId, "EXP:LOAN_FEES", "Loan Fees & Charges", LedgerAccountType.EXPENSE, now
+                    )
+                    lines += JournalLineSpec(feeLedger.id, fees, 0L, "Loan fees")
+                }
+                lines += JournalLineSpec(assetLedger.id, 0L, amount, "Bank EMI debit")
+                lines
+            }
+
+            TransactionType.BALANCE_ADJUSTMENT -> {
+                val isCreditIncrease = txn.destinationAccountId != null
+                val accId = requireNotNull(txn.destinationAccountId ?: txn.sourceAccountId) {
+                    "Balance adjustment requires account ID"
+                }
+                val acc = accountDao.getById(accId)
+                val assetLedger = ensureAssetLedger(userId, accId, acc?.name ?: "Account", now)
+                val adjLedger = ensureSystemLedger(
+                    userId, "EQUITY:BALANCE_ADJUSTMENT", "Balance Adjustment Equity", LedgerAccountType.EQUITY, now
+                )
+                if (isCreditIncrease) {
+                    listOf(
+                        JournalLineSpec(assetLedger.id, amount, 0L, "Positive balance adjustment"),
+                        JournalLineSpec(adjLedger.id, 0L, amount, "Balance adjustment offset")
+                    )
+                } else {
+                    listOf(
+                        JournalLineSpec(adjLedger.id, amount, 0L, "Negative balance adjustment"),
+                        JournalLineSpec(assetLedger.id, 0L, amount, "Account balance reduction")
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun applyEntityBalanceUpdates(
+        txn: TransactionEntity,
+        sign: Long,
+        now: Long
+    ) {
+        val delta = txn.amountPaise * sign
+        when (txn.type) {
+            TransactionType.INCOME, TransactionType.LOAN_DISBURSEMENT -> {
+                txn.destinationAccountId?.let {
+                    accountDao.applyBalanceDelta(it, delta, delta, now)
+                }
+            }
+            TransactionType.EXPENSE -> {
+                if (txn.creditCardId != null) {
+                    cardDao.applyOutstandingDelta(txn.creditCardId, delta, now)
+                } else {
+                    txn.sourceAccountId?.let {
+                        accountDao.applyBalanceDelta(it, -delta, -delta, now)
+                    }
+                }
+            }
+            TransactionType.TRANSFER -> {
+                txn.sourceAccountId?.let { accountDao.applyBalanceDelta(it, -delta, -delta, now) }
+                txn.destinationAccountId?.let { accountDao.applyBalanceDelta(it, delta, delta, now) }
+            }
+            TransactionType.REFUND -> {
+                if (txn.creditCardId != null) {
+                    cardDao.applyOutstandingDelta(txn.creditCardId, -delta, now)
+                } else {
+                    val destId = txn.destinationAccountId ?: txn.sourceAccountId
+                    destId?.let { accountDao.applyBalanceDelta(it, delta, delta, now) }
+                }
+            }
+            TransactionType.CREDIT_CARD_PURCHASE -> {
+                txn.creditCardId?.let { cardDao.applyOutstandingDelta(it, delta, now) }
+            }
+            TransactionType.CREDIT_CARD_PAYMENT -> {
+                txn.sourceAccountId?.let { accountDao.applyBalanceDelta(it, -delta, -delta, now) }
+                txn.creditCardId?.let { cardDao.applyOutstandingDelta(it, -delta, now) }
+            }
+            TransactionType.LOAN_PAYMENT -> {
+                txn.sourceAccountId?.let { accountDao.applyBalanceDelta(it, -delta, -delta, now) }
+            }
+            TransactionType.BALANCE_ADJUSTMENT -> {
+                if (txn.destinationAccountId != null) {
+                    accountDao.applyBalanceDelta(txn.destinationAccountId, delta, delta, now)
+                } else if (txn.sourceAccountId != null) {
+                    accountDao.applyBalanceDelta(txn.sourceAccountId, -delta, -delta, now)
+                }
+            }
+        }
+    }
+
+    private suspend fun persistBalancedEntry(
+        userId: String,
+        deviceId: String,
+        transactionId: String?,
+        idempotencyKey: String,
+        entryDate: Long,
+        description: String,
+        isReversal: Boolean,
+        reversesEntryId: String?,
+        lineSpecs: List<JournalLineSpec>,
+        now: Long
+    ) {
+        val totalDebits = lineSpecs.sumOf { it.debitPaise }
+        val totalCredits = lineSpecs.sumOf { it.creditPaise }
+        val entryId = UuidProvider.newUuid()
+
+        val entry = JournalEntryEntity(
+            id = entryId,
+            userId = userId,
+            transactionId = transactionId,
+            idempotencyKey = idempotencyKey,
+            entryDate = entryDate,
+            description = description,
+            isReversal = isReversal,
+            reversesEntryId = reversesEntryId,
+            totalDebitsPaise = totalDebits,
+            totalCreditsPaise = totalCredits,
+            createdAt = now,
+            updatedAt = now,
+            syncState = SyncState.PENDING
+        )
+        val lines = lineSpecs.mapIndexed { index, spec ->
+            JournalLineEntity(
+                id = UuidProvider.newUuid(),
+                userId = userId,
+                journalEntryId = entryId,
+                ledgerAccountId = spec.ledgerAccountId,
+                debitPaise = spec.debitPaise,
+                creditPaise = spec.creditPaise,
+                lineOrder = index,
+                memo = spec.memo,
+                createdAt = now,
+                updatedAt = now,
+                syncState = SyncState.PENDING
+            )
+        }
+        ledgerDao.postBalancedJournalAtomically(entry, lines)
+
+        val payload = buildJsonObject {
+            put("id", entry.id)
+            put("user_id", entry.userId)
+            put("transaction_id", entry.transactionId)
+            put("idempotency_key", entry.idempotencyKey)
+            put("entry_date", entry.entryDate)
+            put("description", entry.description)
+            put("total_debits_paise", entry.totalDebitsPaise)
+            put("total_credits_paise", entry.totalCreditsPaise)
+            put("device_id", deviceId)
+        }.toString()
+        syncDao.upsert(
+            SyncOperationEntity(
+                id = UuidProvider.newUuid(),
+                userId = userId,
+                entityType = "journal_entries",
+                entityId = entry.id,
+                opType = SyncOpType.UPSERT,
+                payloadJson = payload,
+                baseVersion = 1L,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+    }
+
+    private suspend fun enqueueTransactionSync(txn: TransactionEntity, now: Long) {
+        val payload = buildJsonObject {
+            put("id", txn.id)
+            put("user_id", txn.userId)
+            put("source_account_id", txn.sourceAccountId)
+            put("destination_account_id", txn.destinationAccountId)
+            put("credit_card_id", txn.creditCardId)
+            put("loan_id", txn.loanId)
+            put("amount_paise", txn.amountPaise)
+            put("type", txn.type.name)
+            put("category_name", txn.categoryName)
+            put("merchant", txn.merchant)
+            put("description", txn.description)
+            put("effective_at", txn.effectiveAt)
+            put("effective_timezone", txn.effectiveTimezone)
+            put("payment_method", txn.paymentMethod.name)
+            put("upi_app_id", txn.upiAppId)
+            put("reference_number", txn.referenceNumber)
+            put("capture_source", txn.captureSource.name)
+            put("verification_status", txn.verificationStatus.name)
+            put("version", txn.version)
+            put("updated_at", txn.updatedAt)
+        }.toString()
+        syncDao.upsert(
+            SyncOperationEntity(
+                id = UuidProvider.newUuid(),
+                userId = txn.userId,
+                entityType = "transactions",
+                entityId = txn.id,
+                opType = if (txn.deletedAt != null) SyncOpType.SOFT_DELETE else SyncOpType.UPSERT,
+                payloadJson = payload,
+                baseVersion = txn.version,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+    }
+
+    private suspend fun ensureAssetLedger(
+        userId: String,
+        accountId: String,
+        name: String,
+        now: Long
+    ): LedgerAccountEntity {
+        val code = "ASSET:$accountId"
+        return ensureSystemLedger(
+            userId = userId,
+            code = code,
+            name = name,
+            type = LedgerAccountType.ASSET,
+            now = now,
+            linkedEntityId = accountId,
+            linkedEntityKind = "ACCOUNT"
+        )
+    }
+
+    private suspend fun ensureCardLiabilityLedger(
+        userId: String,
+        cardId: String,
+        name: String,
+        now: Long
+    ): LedgerAccountEntity {
+        val code = "LIAB:CARD:$cardId"
+        return ensureSystemLedger(
+            userId = userId,
+            code = code,
+            name = "$name Liability",
+            type = LedgerAccountType.LIABILITY,
+            now = now,
+            linkedEntityId = cardId,
+            linkedEntityKind = "CREDIT_CARD"
+        )
+    }
+
+    private suspend fun ensureLoanLiabilityLedger(
+        userId: String,
+        loanId: String,
+        name: String,
+        now: Long
+    ): LedgerAccountEntity {
+        val code = "LIAB:LOAN:$loanId"
+        return ensureSystemLedger(
+            userId = userId,
+            code = code,
+            name = "$name Principal Liability",
+            type = LedgerAccountType.LIABILITY,
+            now = now,
+            linkedEntityId = loanId,
+            linkedEntityKind = "LOAN"
+        )
+    }
+
+    private suspend fun ensureSystemLedger(
+        userId: String,
+        code: String,
+        name: String,
+        type: LedgerAccountType,
+        now: Long,
+        linkedEntityId: String? = null,
+        linkedEntityKind: String? = null
+    ): LedgerAccountEntity {
+        ledgerDao.getLedgerAccountByCode(userId, code)?.let { return it }
+        val created = LedgerAccountEntity(
+            id = UuidProvider.newUuid(),
+            userId = userId,
+            code = code,
+            name = name,
+            type = type,
+            linkedEntityId = linkedEntityId,
+            linkedEntityKind = linkedEntityKind,
+            createdAt = now,
+            updatedAt = now,
+            syncState = SyncState.PENDING
+        )
+        ledgerDao.insertLedgerAccountIgnore(created)
+        return ledgerDao.getLedgerAccountByCode(userId, code) ?: created
+    }
+}

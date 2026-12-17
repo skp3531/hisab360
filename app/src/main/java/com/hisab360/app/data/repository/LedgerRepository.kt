@@ -1,0 +1,512 @@
+package com.hisab360.app.data.repository
+
+import com.hisab360.app.core.database.AccountStatus
+import com.hisab360.app.core.database.AccountType
+import com.hisab360.app.core.database.CaptureSource
+import com.hisab360.app.core.database.CategoryKind
+import com.hisab360.app.core.database.HisabDatabase
+import com.hisab360.app.core.database.PaymentMethod
+import com.hisab360.app.core.database.SyncState
+import com.hisab360.app.core.database.TransactionType
+import com.hisab360.app.core.database.UpiProviderType
+import com.hisab360.app.core.database.VerificationStatus
+import com.hisab360.app.core.database.entity.AccountEntity
+import com.hisab360.app.core.database.entity.AccountPaymentAppEntity
+import com.hisab360.app.core.database.entity.CategoryEntity
+import com.hisab360.app.core.database.entity.PaymentAppEntity
+import com.hisab360.app.core.database.entity.TransactionEntity
+import com.hisab360.app.core.database.entity.TransactionSourceEntity
+import com.hisab360.app.core.database.entity.UserEntity
+import com.hisab360.app.core.security.SecurityPreferences
+import com.hisab360.app.core.utilities.DateTimeUtils
+import com.hisab360.app.core.utilities.UuidProvider
+import com.hisab360.app.domain.accounting.DoubleEntryAccountingEngine
+import com.hisab360.app.domain.accounting.DuplicateDetector
+import com.hisab360.app.domain.accounting.PostingRequest
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import java.time.YearMonth
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class DashboardSummary(
+    val totalAvailableBalancePaise: Long = 0L,
+    val monthlyIncomePaise: Long = 0L,
+    val monthlyExpensesPaise: Long = 0L,
+    val monthlySavingsPaise: Long = 0L,
+    val monthlyEmiCommitmentPaise: Long = 0L,
+    val totalLoanOutstandingPaise: Long = 0L,
+    val totalCardOutstandingPaise: Long = 0L,
+    val pendingReviewCount: Int = 0
+)
+
+@Singleton
+class LedgerRepository @Inject constructor(
+    private val db: HisabDatabase,
+    private val accountingEngine: DoubleEntryAccountingEngine,
+    private val prefs: SecurityPreferences
+) {
+    private val userDao = db.userDao()
+    private val accountDao = db.accountDao()
+    private val paymentAppDao = db.paymentAppDao()
+    private val categoryDao = db.categoryDao()
+    private val transactionDao = db.transactionDao()
+    private val loanDao = db.loanDao()
+    private val cardDao = db.creditCardDao()
+
+    fun activeUserId(): String = prefs.getActiveUserId()
+    fun deviceId(): String = prefs.getDeviceId()
+
+    suspend fun ensureBootstrapped() {
+        val userId = activeUserId()
+        val now = DateTimeUtils.nowEpochMillis()
+        if (userDao.getById(userId) == null) {
+            userDao.upsert(
+                UserEntity(
+                    id = userId,
+                    email = prefs.getUserEmail(),
+                    displayName = prefs.getUserDisplayName().ifBlank { "Personal Profile" },
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        }
+        if (categoryDao.getAllOnce(userId).isEmpty()) {
+            seedDefaultCategories(userId, now)
+        }
+    }
+
+    private suspend fun seedDefaultCategories(userId: String, now: Long) {
+        val expenseCats = listOf(
+            "Groceries" to 0xFF16A34AL,
+            "Food" to 0xFFEA580CL,
+            "Shopping" to 0xFF9333EAL,
+            "Fuel" to 0xFF0284C7L,
+            "Electricity" to 0xFFD97706L,
+            "Internet" to 0xFF2563EBL,
+            "Healthcare" to 0xFFDC2626L,
+            "Travel" to 0xFF0D9488L,
+            "Education" to 0xFF4F46E5L,
+            "Entertainment" to 0xFFDB2777L,
+            "Insurance" to 0xFF0E7490L,
+            "Rent" to 0xFF7C3AEDL,
+            "EMI & Loan" to 0xFF334155L,
+            "Credit Card Bill" to 0xFF1E3A5FL,
+            "Other" to 0xFF64748BL
+        ).map { (name, color) ->
+            CategoryEntity(
+                id = UuidProvider.newUuid(),
+                userId = userId,
+                name = name,
+                kind = CategoryKind.EXPENSE,
+                iconKey = name.lowercase(),
+                colorHex = color,
+                isDefault = true,
+                createdAt = now,
+                updatedAt = now
+            )
+        }
+
+        val incomeCats = listOf(
+            "Salary" to 0xFF16A34AL,
+            "Business" to 0xFF10B981L,
+            "Freelance" to 0xFF059669L,
+            "Interest" to 0xFF0284C7L,
+            "Dividend" to 0xFF0D9488L,
+            "Refund" to 0xFF2563EBL,
+            "Other Income" to 0xFF475569L
+        ).map { (name, color) ->
+            CategoryEntity(
+                id = UuidProvider.newUuid(),
+                userId = userId,
+                name = name,
+                kind = CategoryKind.INCOME,
+                iconKey = name.lowercase(),
+                colorHex = color,
+                isDefault = true,
+                createdAt = now,
+                updatedAt = now
+            )
+        }
+
+        categoryDao.insertAllIgnore(expenseCats + incomeCats)
+    }
+
+    fun observeAccounts(): Flow<List<AccountEntity>> = accountDao.observeAll(activeUserId())
+    fun observeActiveAccounts(): Flow<List<AccountEntity>> = accountDao.observeByStatus(activeUserId(), AccountStatus.ACTIVE)
+    fun observeTransactions(): Flow<List<TransactionEntity>> = transactionDao.observeAll(activeUserId())
+    fun observePendingReviewTransactions(): Flow<List<TransactionEntity>> =
+        transactionDao.observeByVerificationStatus(activeUserId(), VerificationStatus.PENDING_REVIEW)
+    fun observeCategories(): Flow<List<CategoryEntity>> = categoryDao.observeAll(activeUserId())
+    fun observePaymentApps(): Flow<List<PaymentAppEntity>> = paymentAppDao.observeApps(activeUserId())
+    fun observePaymentAppLinks(): Flow<List<AccountPaymentAppEntity>> = paymentAppDao.observeLinks(activeUserId())
+
+    fun observeDashboardSummary(
+        yearMonth: YearMonth,
+        accountFilterId: String? = null
+    ): Flow<DashboardSummary> {
+        val userId = activeUserId()
+        val (startMillis, endMillis) = DateTimeUtils.monthBounds(yearMonth)
+        return combine(
+            accountDao.observeAll(userId),
+            transactionDao.observeAll(userId),
+            loanDao.observeLoans(userId),
+            cardDao.observeCards(userId)
+        ) { accounts, txns, loans, cards ->
+            val filteredAccounts = accounts.filter { acc ->
+                acc.status == AccountStatus.ACTIVE &&
+                    acc.includeInTotalBalance &&
+                    (accountFilterId == null || acc.id == accountFilterId)
+            }
+            // Available balance derived from reconciled asset accounts
+            val totalAvailableBalance = filteredAccounts.sumOf { it.reconciledBalancePaise }
+
+            val monthTxns = txns.filter { txn ->
+                txn.effectiveAt in startMillis..endMillis &&
+                    txn.verificationStatus != VerificationStatus.REVERSED &&
+                    (accountFilterId == null ||
+                        txn.sourceAccountId == accountFilterId ||
+                        txn.destinationAccountId == accountFilterId)
+            }
+
+            val monthlyIncome = monthTxns
+                .filter { it.type == TransactionType.INCOME }
+                .sumOf { it.amountPaise }
+
+            val monthlyExpenses = monthTxns
+                .filter { it.type == TransactionType.EXPENSE || it.type == TransactionType.CREDIT_CARD_PURCHASE }
+                .sumOf { it.amountPaise }
+
+            val monthlyRefunds = monthTxns
+                .filter { it.type == TransactionType.REFUND && it.reversedTransactionId == null }
+                .sumOf { it.amountPaise }
+
+            val netExpenses = (monthlyExpenses - monthlyRefunds).coerceAtLeast(0L)
+            val monthlySavings = monthlyIncome - netExpenses
+
+            val activeLoans = loans.filter { it.status.name == "ACTIVE" }
+            val monthlyEmi = activeLoans.sumOf { it.emiAmountPaise }
+            val totalLoanOutstanding = activeLoans.sumOf { it.outstandingPrincipalPaise }
+            val totalCardOutstanding = cards.filter { it.status.name == "ACTIVE" }.sumOf { it.outstandingPaise }
+            val pendingReview = txns.count { it.verificationStatus == VerificationStatus.PENDING_REVIEW }
+
+            DashboardSummary(
+                totalAvailableBalancePaise = totalAvailableBalance,
+                monthlyIncomePaise = monthlyIncome,
+                monthlyExpensesPaise = netExpenses,
+                monthlySavingsPaise = monthlySavings,
+                monthlyEmiCommitmentPaise = monthlyEmi,
+                totalLoanOutstandingPaise = totalLoanOutstanding,
+                totalCardOutstandingPaise = totalCardOutstanding,
+                pendingReviewCount = pendingReview
+            )
+        }
+    }
+
+    suspend fun createAccount(
+        name: String,
+        bankName: String,
+        type: AccountType,
+        maskedNumber: String,
+        openingBalancePaise: Long,
+        openingDateEpochMillis: Long,
+        includeInTotalBalance: Boolean = true
+    ): AccountEntity {
+        val userId = activeUserId()
+        val now = DateTimeUtils.nowEpochMillis()
+        val account = AccountEntity(
+            id = UuidProvider.newUuid(),
+            userId = userId,
+            name = name.trim(),
+            bankName = bankName.trim(),
+            type = type,
+            maskedNumber = DateTimeUtils.maskAccountNumber(maskedNumber),
+            openingBalancePaise = openingBalancePaise,
+            openingDateEpochMillis = openingDateEpochMillis,
+            currentBalancePaise = openingBalancePaise,
+            reconciledBalancePaise = openingBalancePaise,
+            lastReconciledAt = now,
+            includeInTotalBalance = includeInTotalBalance,
+            createdAt = now,
+            updatedAt = now,
+            syncState = SyncState.PENDING
+        )
+        accountDao.upsert(account)
+        accountingEngine.postOpeningBalance(
+            userId = userId,
+            deviceId = deviceId(),
+            accountId = account.id,
+            accountName = account.name,
+            openingBalancePaise = openingBalancePaise,
+            openingDateEpochMillis = openingDateEpochMillis
+        )
+        return account
+    }
+
+    suspend fun updateAccountStatus(accountId: String, status: AccountStatus) {
+        val existing = accountDao.getById(accountId) ?: return
+        val now = DateTimeUtils.nowEpochMillis()
+        accountDao.upsert(
+            existing.copy(
+                status = status,
+                updatedAt = now,
+                version = existing.version + 1,
+                syncState = SyncState.PENDING
+            )
+        )
+    }
+
+    suspend fun reconcileAccount(accountId: String, actualStatementBalancePaise: Long) {
+        val existing = accountDao.getById(accountId) ?: return
+        val now = DateTimeUtils.nowEpochMillis()
+        val diff = actualStatementBalancePaise - existing.currentBalancePaise
+        if (diff != 0L) {
+            val isPositive = diff > 0L
+            recordTransaction(
+                type = TransactionType.BALANCE_ADJUSTMENT,
+                amountPaise = kotlin.math.abs(diff),
+                sourceAccountId = if (!isPositive) accountId else null,
+                destinationAccountId = if (isPositive) accountId else null,
+                categoryName = "Balance Adjustment",
+                merchant = existing.bankName.ifBlank { existing.name },
+                description = "Statement reconciliation adjustment",
+                effectiveAtMillis = now,
+                paymentMethod = PaymentMethod.OTHER,
+                captureSource = CaptureSource.MANUAL
+            )
+        }
+        accountDao.markReconciled(accountId, now)
+    }
+
+    suspend fun addPaymentAppAndLink(
+        provider: UpiProviderType,
+        displayName: String,
+        upiHandle: String,
+        linkedAccountId: String
+    ): PaymentAppEntity {
+        val userId = activeUserId()
+        val now = DateTimeUtils.nowEpochMillis()
+        val app = PaymentAppEntity(
+            id = UuidProvider.newUuid(),
+            userId = userId,
+            provider = provider,
+            displayName = displayName.trim(),
+            upiHandle = upiHandle.trim(),
+            createdAt = now,
+            updatedAt = now
+        )
+        paymentAppDao.upsertApp(app)
+        paymentAppDao.upsertLink(
+            AccountPaymentAppEntity(
+                id = UuidProvider.newUuid(),
+                userId = userId,
+                accountId = linkedAccountId,
+                paymentAppId = app.id,
+                isDefaultForApp = true,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        return app
+    }
+
+    suspend fun addCustomCategory(name: String, kind: CategoryKind, colorHex: Long = 0xFF0E2744L): CategoryEntity {
+        val userId = activeUserId()
+        val now = DateTimeUtils.nowEpochMillis()
+        val cat = CategoryEntity(
+            id = UuidProvider.newUuid(),
+            userId = userId,
+            name = name.trim(),
+            kind = kind,
+            iconKey = name.trim().lowercase(),
+            colorHex = colorHex,
+            isDefault = false,
+            createdAt = now,
+            updatedAt = now
+        )
+        categoryDao.upsert(cat)
+        return cat
+    }
+
+    suspend fun recordTransaction(
+        type: TransactionType,
+        amountPaise: Long,
+        sourceAccountId: String? = null,
+        destinationAccountId: String? = null,
+        creditCardId: String? = null,
+        loanId: String? = null,
+        categoryName: String,
+        merchant: String = "",
+        description: String = "",
+        effectiveAtMillis: Long = DateTimeUtils.nowEpochMillis(),
+        paymentMethod: PaymentMethod = PaymentMethod.BANK_TRANSFER,
+        upiAppId: String? = null,
+        referenceNumber: String = "",
+        captureSource: CaptureSource = CaptureSource.MANUAL,
+        verificationStatus: VerificationStatus = VerificationStatus.VERIFIED,
+        sourceFingerprint: String? = null,
+        importBatchId: String? = null,
+        rawSnippetRedacted: String = "",
+        loanPrincipalPaise: Long = 0L,
+        loanInterestPaise: Long = 0L,
+        loanFeesPaise: Long = 0L,
+        isDemoData: Boolean = false
+    ): TransactionEntity {
+        val userId = activeUserId()
+        val now = DateTimeUtils.nowEpochMillis()
+        val txnId = UuidProvider.newUuid()
+
+        val txn = TransactionEntity(
+            id = txnId,
+            userId = userId,
+            sourceAccountId = sourceAccountId,
+            destinationAccountId = destinationAccountId,
+            creditCardId = creditCardId,
+            loanId = loanId,
+            amountPaise = amountPaise,
+            type = type,
+            categoryName = categoryName,
+            merchant = merchant.trim(),
+            description = description.trim(),
+            effectiveAt = effectiveAtMillis,
+            paymentMethod = paymentMethod,
+            upiAppId = upiAppId,
+            referenceNumber = referenceNumber.trim(),
+            captureSource = captureSource,
+            verificationStatus = verificationStatus,
+            isDemoData = isDemoData,
+            createdAt = now,
+            updatedAt = now
+        )
+
+        val posted = accountingEngine.postTransaction(
+            PostingRequest(
+                userId = userId,
+                deviceId = deviceId(),
+                transaction = txn,
+                loanPrincipalPaise = loanPrincipalPaise,
+                loanInterestPaise = loanInterestPaise,
+                loanFeesPaise = loanFeesPaise
+            )
+        )
+
+        val fingerprint = sourceFingerprint ?: DuplicateDetector.computeFingerprint(
+            captureSource.name,
+            txnId,
+            amountPaise.toString(),
+            effectiveAtMillis.toString()
+        )
+        transactionDao.insertSourceIgnore(
+            TransactionSourceEntity(
+                id = UuidProvider.newUuid(),
+                userId = userId,
+                transactionId = posted.id,
+                captureSource = captureSource,
+                sourceFingerprint = fingerprint,
+                importBatchId = importBatchId,
+                rawSnippetRedacted = rawSnippetRedacted,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        return posted
+    }
+
+    suspend fun verifyTransaction(transactionId: String) {
+        transactionDao.updateVerificationStatus(
+            transactionId,
+            VerificationStatus.VERIFIED,
+            DateTimeUtils.nowEpochMillis()
+        )
+    }
+
+    suspend fun reverseTransaction(transactionId: String, reason: String) {
+        accountingEngine.reverseTransaction(
+            userId = activeUserId(),
+            deviceId = deviceId(),
+            transactionId = transactionId,
+            reason = reason.ifBlank { "User requested reversal" }
+        )
+    }
+
+    suspend fun getTrialBalance(): Pair<Long, Long> = accountingEngine.getTrialBalanceSummary(activeUserId())
+
+    suspend fun loadDemoData() {
+        ensureBootstrapped()
+        val userId = activeUserId()
+        val now = DateTimeUtils.nowEpochMillis()
+        if (prefs.isDemoDataLoaded()) return
+
+        val hdfc = createAccount(
+            name = "HDFC Salary (Demo)",
+            bankName = "HDFC Bank",
+            type = AccountType.SAVINGS,
+            maskedNumber = "4821",
+            openingBalancePaise = 12_500_000L, // ₹1,25,000
+            openingDateEpochMillis = now - 25L * 86400_000L
+        )
+        val cash = createAccount(
+            name = "Cash Wallet (Demo)",
+            bankName = "Cash",
+            type = AccountType.CASH,
+            maskedNumber = "CASH",
+            openingBalancePaise = 450_000L, // ₹4,500
+            openingDateEpochMillis = now - 25L * 86400_000L
+        )
+        val gpay = addPaymentAppAndLink(
+            provider = UpiProviderType.GOOGLE_PAY,
+            displayName = "Google Pay (Demo)",
+            upiHandle = "demo@okhdfcbank",
+            linkedAccountId = hdfc.id
+        )
+
+        recordTransaction(
+            type = TransactionType.INCOME,
+            amountPaise = 9_500_000L, // ₹95,000
+            destinationAccountId = hdfc.id,
+            categoryName = "Salary",
+            merchant = "Employer Payroll",
+            description = "Monthly Salary Credit (Demo)",
+            effectiveAtMillis = now - 10L * 86400_000L,
+            paymentMethod = PaymentMethod.BANK_TRANSFER,
+            isDemoData = true
+        )
+        recordTransaction(
+            type = TransactionType.EXPENSE,
+            amountPaise = 325_000L, // ₹3,250
+            sourceAccountId = hdfc.id,
+            categoryName = "Groceries",
+            merchant = "DMart Ready",
+            description = "Monthly groceries (Demo)",
+            effectiveAtMillis = now - 5L * 86400_000L,
+            paymentMethod = PaymentMethod.UPI,
+            upiAppId = gpay.id,
+            referenceNumber = "UPI432198765432",
+            isDemoData = true
+        )
+        recordTransaction(
+            type = TransactionType.TRANSFER,
+            amountPaise = 500_000L, // ₹5,000 ATM withdrawal
+            sourceAccountId = hdfc.id,
+            destinationAccountId = cash.id,
+            categoryName = "ATM Withdrawal",
+            merchant = "HDFC ATM",
+            description = "ATM cash withdrawal (Demo)",
+            effectiveAtMillis = now - 3L * 86400_000L,
+            paymentMethod = PaymentMethod.BANK_TRANSFER,
+            isDemoData = true
+        )
+        prefs.setDemoDataLoaded(true)
+    }
+
+    suspend fun removeDemoData() {
+        val userId = activeUserId()
+        val demoTxns = transactionDao.getAllOnce(userId).filter { it.isDemoData }
+        demoTxns.forEach { txn ->
+            if (txn.verificationStatus != VerificationStatus.REVERSED) {
+                runCatching { reverseTransaction(txn.id, "Removed demo data") }
+            }
+        }
+        prefs.setDemoDataLoaded(false)
+    }
+}

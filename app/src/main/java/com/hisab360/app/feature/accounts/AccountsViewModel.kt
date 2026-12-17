@@ -1,0 +1,202 @@
+package com.hisab360.app.feature.accounts
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.hisab360.app.core.database.AccountStatus
+import com.hisab360.app.core.database.AccountType
+import com.hisab360.app.core.database.UpiProviderType
+import com.hisab360.app.core.database.entity.AccountEntity
+import com.hisab360.app.core.database.entity.AccountPaymentAppEntity
+import com.hisab360.app.core.database.entity.CardEmiPlanEntity
+import com.hisab360.app.core.database.entity.CreditCardEntity
+import com.hisab360.app.core.database.entity.PaymentAppEntity
+import com.hisab360.app.core.utilities.DateTimeUtils
+import com.hisab360.app.core.utilities.MoneyFormatter
+import com.hisab360.app.data.repository.CreditCardRepository
+import com.hisab360.app.data.repository.LedgerRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+data class AccountsUiState(
+    val accounts: List<AccountEntity> = emptyList(),
+    val upiApps: List<PaymentAppEntity> = emptyList(),
+    val upiLinks: List<AccountPaymentAppEntity> = emptyList(),
+    val cards: List<CreditCardEntity> = emptyList(),
+    val cardEmiPlans: List<CardEmiPlanEntity> = emptyList(),
+    val message: String? = null
+)
+
+@HiltViewModel
+class AccountsViewModel @Inject constructor(
+    private val ledgerRepository: LedgerRepository,
+    private val cardRepository: CreditCardRepository
+) : ViewModel() {
+
+    private val message = MutableStateFlow<String?>(null)
+
+    val uiState: StateFlow<AccountsUiState> = combine(
+        ledgerRepository.observeAccounts(),
+        ledgerRepository.observePaymentApps(),
+        ledgerRepository.observePaymentAppLinks(),
+        cardRepository.observeCards(),
+        cardRepository.observeCardEmiPlans(),
+        message
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        AccountsUiState(
+            accounts = values[0] as List<AccountEntity>,
+            upiApps = values[1] as List<PaymentAppEntity>,
+            upiLinks = values[2] as List<AccountPaymentAppEntity>,
+            cards = values[3] as List<CreditCardEntity>,
+            cardEmiPlans = values[4] as List<CardEmiPlanEntity>,
+            message = values[5] as String?
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AccountsUiState())
+
+    fun addAccount(
+        name: String,
+        bankName: String,
+        type: AccountType,
+        maskedNumber: String,
+        openingBalanceRaw: String
+    ) {
+        if (name.isBlank()) {
+            message.value = "Account name is required"
+            return
+        }
+        val paise = MoneyFormatter.parseToPaise(openingBalanceRaw.ifBlank { "0" }) ?: run {
+            message.value = "Invalid opening balance"
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                ledgerRepository.createAccount(
+                    name = name,
+                    bankName = bankName.ifBlank { name },
+                    type = type,
+                    maskedNumber = maskedNumber,
+                    openingBalancePaise = paise,
+                    openingDateEpochMillis = DateTimeUtils.nowEpochMillis()
+                )
+            }.onSuccess {
+                message.value = "Account '${it.name}' added with balanced opening entry"
+            }.onFailure {
+                message.value = it.message ?: "Failed to add account"
+            }
+        }
+    }
+
+    fun reconcileAccount(accountId: String, actualBalanceRaw: String) {
+        val paise = MoneyFormatter.parseToPaise(actualBalanceRaw) ?: run {
+            message.value = "Enter valid statement balance"
+            return
+        }
+        viewModelScope.launch {
+            ledgerRepository.reconcileAccount(accountId, paise)
+            message.value = "Account reconciled to ${MoneyFormatter.formatInr(paise)}"
+        }
+    }
+
+    fun toggleArchiveAccount(account: AccountEntity) {
+        viewModelScope.launch {
+            val next = if (account.status == AccountStatus.ACTIVE) AccountStatus.ARCHIVED else AccountStatus.ACTIVE
+            ledgerRepository.updateAccountStatus(account.id, next)
+            message.value = "${account.name} marked ${next.name.lowercase()}"
+        }
+    }
+
+    fun addUpiApp(
+        provider: UpiProviderType,
+        displayName: String,
+        upiHandle: String,
+        linkedAccountId: String
+    ) {
+        if (linkedAccountId.isBlank()) {
+            message.value = "Select a bank account to link this UPI app"
+            return
+        }
+        viewModelScope.launch {
+            ledgerRepository.addPaymentAppAndLink(
+                provider = provider,
+                displayName = displayName.ifBlank { provider.name.replace('_', ' ') },
+                upiHandle = upiHandle,
+                linkedAccountId = linkedAccountId
+            )
+            message.value = "UPI app linked to bank account"
+        }
+    }
+
+    fun addCreditCard(
+        bankName: String,
+        nickname: String,
+        maskedNumber: String,
+        limitRaw: String,
+        outstandingRaw: String,
+        billingDay: Int,
+        dueDay: Int
+    ) {
+        val limit = MoneyFormatter.parseToPaise(limitRaw)
+        if (nickname.isBlank() || limit == null || limit <= 0L) {
+            message.value = "Enter valid card nickname and credit limit"
+            return
+        }
+        val outstanding = MoneyFormatter.parseToPaise(outstandingRaw.ifBlank { "0" }) ?: 0L
+        viewModelScope.launch {
+            cardRepository.addCard(
+                bankName = bankName.ifBlank { "Bank" },
+                nickname = nickname,
+                maskedNumber = maskedNumber,
+                creditLimitPaise = limit,
+                billingCycleDay = billingDay,
+                dueDayOfMonth = dueDay,
+                initialOutstandingPaise = outstanding
+            )
+            message.value = "Credit card '$nickname' added"
+        }
+    }
+
+    fun convertCardSpendToEmi(
+        cardId: String,
+        title: String,
+        principalRaw: String,
+        ratePercentRaw: String,
+        processingFeeRaw: String,
+        tenureMonths: Int
+    ) {
+        val principal = MoneyFormatter.parseToPaise(principalRaw)
+        if (title.isBlank() || principal == null || principal <= 0L || tenureMonths <= 0) {
+            message.value = "Enter valid EMI title, principal, and tenure"
+            return
+        }
+        val rateBps = ((ratePercentRaw.toDoubleOrNull() ?: 0.0) * 100).toInt().coerceAtLeast(0)
+        val fee = MoneyFormatter.parseToPaise(processingFeeRaw.ifBlank { "0" }) ?: 0L
+        viewModelScope.launch {
+            runCatching {
+                cardRepository.convertPurchaseToCardEmi(
+                    creditCardId = cardId,
+                    originalCardTransactionId = null,
+                    title = title,
+                    principalPaise = principal,
+                    interestRateBps = rateBps,
+                    processingFeePaise = fee,
+                    tenureMonths = tenureMonths,
+                    conversionDate = DateTimeUtils.todayIst()
+                )
+            }.onSuccess {
+                message.value = "Card EMI plan created (${MoneyFormatter.formatInr(it.monthlyEmiPaise)}/mo)"
+            }.onFailure {
+                message.value = it.message ?: "Failed to convert to Card EMI"
+            }
+        }
+    }
+
+    fun clearMessage() {
+        message.value = null
+    }
+}

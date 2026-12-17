@@ -1,0 +1,218 @@
+package com.hisab360.app.core.security
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import javax.inject.Inject
+import javax.inject.Singleton
+
+enum class AppThemeMode { SYSTEM, LIGHT, DARK }
+
+@Singleton
+class SecurityPreferences @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val cryptoManager: KeystoreCryptoManager
+) {
+    private val prefs: SharedPreferences = createSecurePrefs(context)
+
+    private val _themeMode = MutableStateFlow(readThemeMode())
+    val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
+
+    private val _isAppLockEnabled = MutableStateFlow(prefs.getBoolean(KEY_APP_LOCK_ENABLED, false))
+    val isAppLockEnabled: StateFlow<Boolean> = _isAppLockEnabled.asStateFlow()
+
+    private val _isBiometricEnabled = MutableStateFlow(prefs.getBoolean(KEY_BIOMETRIC_ENABLED, false))
+    val isBiometricEnabled: StateFlow<Boolean> = _isBiometricEnabled.asStateFlow()
+
+    private val _smsConsentGranted = MutableStateFlow(prefs.getBoolean(KEY_SMS_CONSENT, false))
+    val smsConsentGranted: StateFlow<Boolean> = _smsConsentGranted.asStateFlow()
+
+    private val _autoLockMinutes = MutableStateFlow(prefs.getInt(KEY_AUTO_LOCK_MIN, 1))
+    val autoLockMinutes: StateFlow<Int> = _autoLockMinutes.asStateFlow()
+
+    private fun createSecurePrefs(context: Context): SharedPreferences {
+        return try {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            EncryptedSharedPreferences.create(
+                context,
+                "hisab360_secure_prefs",
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        } catch (_: Throwable) {
+            context.getSharedPreferences("hisab360_secure_prefs_fallback", Context.MODE_PRIVATE)
+        }
+    }
+
+    fun hasPinConfigured(): Boolean = !prefs.getString(KEY_PIN_HASH, null).isNullOrBlank()
+
+    fun setPin(pin: String): Boolean {
+        if (pin.length !in 4..6 || !pin.all { it.isDigit() }) return false
+        val (hash, salt) = cryptoManager.hashPin(pin)
+        prefs.edit()
+            .putString(KEY_PIN_HASH, hash)
+            .putString(KEY_PIN_SALT, salt)
+            .putBoolean(KEY_APP_LOCK_ENABLED, true)
+            .apply()
+        _isAppLockEnabled.value = true
+        return true
+    }
+
+    fun verifyPin(pin: String): Boolean {
+        val hash = prefs.getString(KEY_PIN_HASH, null) ?: return false
+        val salt = prefs.getString(KEY_PIN_SALT, null) ?: return false
+        return cryptoManager.verifyPin(pin, hash, salt)
+    }
+
+    fun clearPin() {
+        prefs.edit()
+            .remove(KEY_PIN_HASH)
+            .remove(KEY_PIN_SALT)
+            .putBoolean(KEY_APP_LOCK_ENABLED, false)
+            .putBoolean(KEY_BIOMETRIC_ENABLED, false)
+            .apply()
+        _isAppLockEnabled.value = false
+        _isBiometricEnabled.value = false
+    }
+
+    fun setBiometricEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BIOMETRIC_ENABLED, enabled).apply()
+        _isBiometricEnabled.value = enabled
+    }
+
+    fun setAutoLockMinutes(minutes: Int) {
+        prefs.edit().putInt(KEY_AUTO_LOCK_MIN, minutes.coerceAtLeast(0)).apply()
+        _autoLockMinutes.value = minutes.coerceAtLeast(0)
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+        _themeMode.value = mode
+    }
+
+    private fun readThemeMode(): AppThemeMode {
+        val raw = prefs.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.name)
+        return runCatching { AppThemeMode.valueOf(raw ?: AppThemeMode.SYSTEM.name) }
+            .getOrDefault(AppThemeMode.SYSTEM)
+    }
+
+    fun setSmsConsentGranted(granted: Boolean) {
+        prefs.edit().putBoolean(KEY_SMS_CONSENT, granted).apply()
+        _smsConsentGranted.value = granted
+    }
+
+    fun getLastBackgroundTimestamp(): Long = prefs.getLong(KEY_LAST_BG_TS, 0L)
+
+    fun setLastBackgroundTimestamp(ts: Long) {
+        prefs.edit().putLong(KEY_LAST_BG_TS, ts).apply()
+    }
+
+    fun getActiveUserId(): String = prefs.getString(KEY_ACTIVE_USER_ID, LOCAL_DEFAULT_USER_ID) ?: LOCAL_DEFAULT_USER_ID
+
+    fun setActiveUserId(userId: String) {
+        prefs.edit().putString(KEY_ACTIVE_USER_ID, userId).apply()
+    }
+
+    fun getUserEmail(): String = prefs.getString(KEY_USER_EMAIL, "").orEmpty()
+
+    fun getUserDisplayName(): String = prefs.getString(KEY_USER_NAME, "Personal Profile").orEmpty()
+
+    fun setUserProfile(name: String, email: String) {
+        prefs.edit()
+            .putString(KEY_USER_NAME, name)
+            .putString(KEY_USER_EMAIL, email)
+            .apply()
+    }
+
+    fun saveSupabaseSession(accessToken: String, refreshToken: String, userId: String, email: String, expiresAtEpochSec: Long) {
+        prefs.edit()
+            .putString(KEY_SB_ACCESS_TOKEN, cryptoManager.encrypt(accessToken))
+            .putString(KEY_SB_REFRESH_TOKEN, cryptoManager.encrypt(refreshToken))
+            .putString(KEY_SB_USER_ID, userId)
+            .putString(KEY_USER_EMAIL, email)
+            .putLong(KEY_SB_EXPIRES_AT, expiresAtEpochSec)
+            .apply()
+    }
+
+    fun getSupabaseAccessToken(): String {
+        val enc = prefs.getString(KEY_SB_ACCESS_TOKEN, "").orEmpty()
+        return if (enc.isBlank()) "" else cryptoManager.decrypt(enc)
+    }
+
+    fun getSupabaseRefreshToken(): String {
+        val enc = prefs.getString(KEY_SB_REFRESH_TOKEN, "").orEmpty()
+        return if (enc.isBlank()) "" else cryptoManager.decrypt(enc)
+    }
+
+    fun getSupabaseUserId(): String = prefs.getString(KEY_SB_USER_ID, "").orEmpty()
+
+    fun getSupabaseExpiresAt(): Long = prefs.getLong(KEY_SB_EXPIRES_AT, 0L)
+
+    fun clearSupabaseSession() {
+        prefs.edit()
+            .remove(KEY_SB_ACCESS_TOKEN)
+            .remove(KEY_SB_REFRESH_TOKEN)
+            .remove(KEY_SB_USER_ID)
+            .remove(KEY_SB_EXPIRES_AT)
+            .apply()
+    }
+
+    fun getLastSyncTimestamp(): Long = prefs.getLong(KEY_LAST_SYNC_TS, 0L)
+
+    fun setLastSyncTimestamp(ts: Long) {
+        prefs.edit().putLong(KEY_LAST_SYNC_TS, ts).apply()
+    }
+
+    fun getDeviceId(): String {
+        val existing = prefs.getString(KEY_DEVICE_ID, null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = java.util.UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_DEVICE_ID, created).apply()
+        return created
+    }
+
+    fun isDemoDataLoaded(): Boolean = prefs.getBoolean(KEY_DEMO_LOADED, false)
+
+    fun setDemoDataLoaded(loaded: Boolean) {
+        prefs.edit().putBoolean(KEY_DEMO_LOADED, loaded).apply()
+    }
+
+    fun clearAllPreferences() {
+        prefs.edit().clear().apply()
+        _themeMode.value = AppThemeMode.SYSTEM
+        _isAppLockEnabled.value = false
+        _isBiometricEnabled.value = false
+        _smsConsentGranted.value = false
+        _autoLockMinutes.value = 1
+    }
+
+    companion object {
+        const val LOCAL_DEFAULT_USER_ID = "00000000-0000-4000-8000-000000000001"
+        private const val KEY_PIN_HASH = "pin_hash"
+        private const val KEY_PIN_SALT = "pin_salt"
+        private const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
+        private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
+        private const val KEY_AUTO_LOCK_MIN = "auto_lock_minutes"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_SMS_CONSENT = "sms_consent"
+        private const val KEY_LAST_BG_TS = "last_bg_ts"
+        private const val KEY_ACTIVE_USER_ID = "active_user_id"
+        private const val KEY_USER_EMAIL = "user_email"
+        private const val KEY_USER_NAME = "user_name"
+        private const val KEY_SB_ACCESS_TOKEN = "sb_access_token"
+        private const val KEY_SB_REFRESH_TOKEN = "sb_refresh_token"
+        private const val KEY_SB_USER_ID = "sb_user_id"
+        private const val KEY_SB_EXPIRES_AT = "sb_expires_at"
+        private const val KEY_LAST_SYNC_TS = "last_sync_ts"
+        private const val KEY_DEVICE_ID = "device_id"
+        private const val KEY_DEMO_LOADED = "demo_loaded"
+    }
+}

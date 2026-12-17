@@ -1,0 +1,79 @@
+package com.hisab360.app
+
+import android.os.Bundle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hisab360.app.core.designsystem.Hisab360Theme
+import com.hisab360.app.core.security.AppThemeMode
+import com.hisab360.app.core.security.BiometricHelper
+import com.hisab360.app.core.security.SecurityPreferences
+import com.hisab360.app.data.repository.LedgerRepository
+import com.hisab360.app.feature.authentication.AppLockScreen
+import com.hisab360.app.feature.dashboard.HisabMainScaffold
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+
+@AndroidEntryPoint
+class MainActivity : FragmentActivity() {
+
+    @Inject lateinit var prefs: SecurityPreferences
+    @Inject lateinit var ledgerRepository: LedgerRepository
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val themeMode by prefs.themeMode.collectAsStateWithLifecycle()
+            val lockEnabled by prefs.isAppLockEnabled.collectAsStateWithLifecycle()
+            val biometricEnabled by prefs.isBiometricEnabled.collectAsStateWithLifecycle()
+
+            var isUnlocked by rememberSaveable { mutableStateOf(!prefs.isAppLockEnabled.value) }
+
+            LaunchedEffect(Unit) {
+                ledgerRepository.ensureBootstrapped()
+            }
+
+            LaunchedEffect(lockEnabled) {
+                if (!lockEnabled) isUnlocked = true
+            }
+
+            val darkTheme = when (themeMode) {
+                AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+
+            Hisab360Theme(darkTheme = darkTheme) {
+                if (lockEnabled && !isUnlocked) {
+                    AppLockScreen(
+                        biometricAvailable = biometricEnabled && BiometricHelper.isBiometricAvailable(this),
+                        onVerifyPin = { pin -> prefs.verifyPin(pin) },
+                        onBiometricClick = { onError ->
+                            BiometricHelper.authenticate(
+                                activity = this,
+                                onSuccess = { isUnlocked = true },
+                                onError = onError
+                            )
+                        },
+                        onUnlocked = { isUnlocked = true }
+                    )
+                } else {
+                    HisabMainScaffold()
+                }
+            }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        prefs.setLastBackgroundTimestamp(System.currentTimeMillis())
+    }
+}

@@ -1,0 +1,240 @@
+package com.hisab360.app.feature.dashboard
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.hisab360.app.core.database.AccountStatus
+import com.hisab360.app.core.database.entity.AccountEntity
+import com.hisab360.app.core.database.entity.CardStatementEntity
+import com.hisab360.app.core.database.entity.CategoryEntity
+import com.hisab360.app.core.database.entity.CreditCardEntity
+import com.hisab360.app.core.database.entity.LoanEntity
+import com.hisab360.app.core.database.entity.LoanInstallmentEntity
+import com.hisab360.app.core.database.entity.PaymentAppEntity
+import com.hisab360.app.core.database.entity.TransactionEntity
+import com.hisab360.app.core.network.NetworkMonitor
+import com.hisab360.app.core.utilities.DateTimeUtils
+import com.hisab360.app.data.repository.CreditCardRepository
+import com.hisab360.app.data.repository.DashboardSummary
+import com.hisab360.app.data.repository.LedgerRepository
+import com.hisab360.app.data.repository.LoanRepository
+import com.hisab360.app.domain.validation.TransactionValidator
+import com.hisab360.app.domain.validation.ValidationResult
+import com.hisab360.app.core.database.PaymentMethod
+import com.hisab360.app.core.database.TransactionType
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.time.YearMonth
+import javax.inject.Inject
+
+data class DashboardUiState(
+    val selectedMonth: YearMonth = DateTimeUtils.currentYearMonthIst(),
+    val selectedAccountId: String? = null,
+    val summary: DashboardSummary = DashboardSummary(),
+    val accounts: List<AccountEntity> = emptyList(),
+    val cards: List<CreditCardEntity> = emptyList(),
+    val loans: List<LoanEntity> = emptyList(),
+    val upiApps: List<PaymentAppEntity> = emptyList(),
+    val categories: List<CategoryEntity> = emptyList(),
+    val upcomingInstallments: List<LoanInstallmentEntity> = emptyList(),
+    val unpaidStatements: List<CardStatementEntity> = emptyList(),
+    val recentTransactions: List<TransactionEntity> = emptyList(),
+    val isOnline: Boolean = true,
+    val feedbackMessage: String? = null,
+    val errorMessage: String? = null
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class DashboardViewModel @Inject constructor(
+    private val ledgerRepository: LedgerRepository,
+    private val loanRepository: LoanRepository,
+    private val cardRepository: CreditCardRepository,
+    networkMonitor: NetworkMonitor
+) : ViewModel() {
+
+    private val selectedMonth = MutableStateFlow(DateTimeUtils.currentYearMonthIst())
+    private val selectedAccountId = MutableStateFlow<String?>(null)
+    private val feedbackMessage = MutableStateFlow<String?>(null)
+    private val errorMessage = MutableStateFlow<String?>(null)
+
+    private val summaryFlow = combine(selectedMonth, selectedAccountId) { month, accId ->
+        month to accId
+    }.flatMapLatest { (month, accId) ->
+        ledgerRepository.observeDashboardSummary(month, accId)
+    }
+
+    val uiState: StateFlow<DashboardUiState> = combine(
+        selectedMonth,
+        selectedAccountId,
+        summaryFlow,
+        ledgerRepository.observeAccounts(),
+        cardRepository.observeCards(),
+        loanRepository.observeLoans(),
+        ledgerRepository.observePaymentApps(),
+        ledgerRepository.observeCategories(),
+        loanRepository.observeUpcomingInstallments(),
+        cardRepository.observeUnpaidStatements(),
+        ledgerRepository.observeTransactions(),
+        networkMonitor.isOnline,
+        feedbackMessage,
+        errorMessage
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val accounts = values[3] as List<AccountEntity>
+        @Suppress("UNCHECKED_CAST")
+        val cards = values[4] as List<CreditCardEntity>
+        @Suppress("UNCHECKED_CAST")
+        val loans = values[5] as List<LoanEntity>
+        @Suppress("UNCHECKED_CAST")
+        val upiApps = values[6] as List<PaymentAppEntity>
+        @Suppress("UNCHECKED_CAST")
+        val categories = values[7] as List<CategoryEntity>
+        @Suppress("UNCHECKED_CAST")
+        val upcomingEmis = values[8] as List<LoanInstallmentEntity>
+        @Suppress("UNCHECKED_CAST")
+        val unpaidBills = values[9] as List<CardStatementEntity>
+        @Suppress("UNCHECKED_CAST")
+        val allTxns = values[10] as List<TransactionEntity>
+
+        val accId = values[1] as String?
+        val filteredRecent = allTxns.filter { txn ->
+            accId == null || txn.sourceAccountId == accId || txn.destinationAccountId == accId
+        }.take(10)
+
+        DashboardUiState(
+            selectedMonth = values[0] as YearMonth,
+            selectedAccountId = accId,
+            summary = values[2] as DashboardSummary,
+            accounts = accounts.filter { it.status == AccountStatus.ACTIVE },
+            cards = cards,
+            loans = loans,
+            upiApps = upiApps,
+            categories = categories,
+            upcomingInstallments = upcomingEmis.take(5),
+            unpaidStatements = unpaidBills.take(5),
+            recentTransactions = filteredRecent,
+            isOnline = values[11] as Boolean,
+            feedbackMessage = values[12] as String?,
+            errorMessage = values[13] as String?
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = DashboardUiState()
+    )
+
+    fun previousMonth() {
+        selectedMonth.value = selectedMonth.value.minusMonths(1)
+    }
+
+    fun nextMonth() {
+        selectedMonth.value = selectedMonth.value.plusMonths(1)
+    }
+
+    fun selectAccountFilter(accountId: String?) {
+        selectedAccountId.value = accountId
+    }
+
+    fun clearMessages() {
+        feedbackMessage.value = null
+        errorMessage.value = null
+    }
+
+    fun submitQuickTransaction(
+        type: TransactionType,
+        rawAmount: String,
+        sourceAccountId: String?,
+        destinationAccountId: String?,
+        creditCardId: String?,
+        loanId: String?,
+        categoryName: String,
+        merchant: String,
+        description: String,
+        paymentMethod: PaymentMethod,
+        upiAppId: String?,
+        referenceNumber: String,
+        effectiveDateMillis: Long,
+        onSuccess: () -> Unit
+    ) {
+        val (amountPaise, amountErr) = TransactionValidator.validateAmountInput(rawAmount)
+        if (amountErr != null) {
+            errorMessage.value = amountErr
+            return
+        }
+        val validation = TransactionValidator.validateTransaction(
+            type = type,
+            amountPaise = amountPaise,
+            sourceAccountId = sourceAccountId,
+            destinationAccountId = destinationAccountId,
+            creditCardId = creditCardId,
+            loanId = loanId,
+            categoryName = categoryName
+        )
+        if (validation is ValidationResult.Invalid) {
+            errorMessage.value = validation.message
+            return
+        }
+
+        viewModelScope.launch {
+            runCatching {
+                when (type) {
+                    TransactionType.LOAN_PAYMENT -> {
+                        loanRepository.recordEmiPayment(
+                            loanId = loanId!!,
+                            sourceAccountId = sourceAccountId!!,
+                            amountPaise = amountPaise!!,
+                            paymentDateMillis = effectiveDateMillis
+                        )
+                    }
+                    TransactionType.CREDIT_CARD_PAYMENT -> {
+                        cardRepository.recordCardPayment(
+                            creditCardId = creditCardId!!,
+                            sourceAccountId = sourceAccountId!!,
+                            amountPaise = amountPaise!!,
+                            paymentDateMillis = effectiveDateMillis
+                        )
+                    }
+                    TransactionType.CREDIT_CARD_PURCHASE -> {
+                        cardRepository.recordCardPurchase(
+                            creditCardId = creditCardId!!,
+                            amountPaise = amountPaise!!,
+                            categoryName = categoryName,
+                            merchant = merchant,
+                            description = description,
+                            effectiveAtMillis = effectiveDateMillis
+                        )
+                    }
+                    else -> {
+                        ledgerRepository.recordTransaction(
+                            type = type,
+                            amountPaise = amountPaise!!,
+                            sourceAccountId = sourceAccountId,
+                            destinationAccountId = destinationAccountId,
+                            creditCardId = creditCardId,
+                            loanId = loanId,
+                            categoryName = categoryName,
+                            merchant = merchant,
+                            description = description,
+                            effectiveAtMillis = effectiveDateMillis,
+                            paymentMethod = paymentMethod,
+                            upiAppId = upiAppId,
+                            referenceNumber = referenceNumber
+                        )
+                    }
+                }
+            }.onSuccess {
+                feedbackMessage.value = "Entry posted to ledger"
+                onSuccess()
+            }.onFailure { err ->
+                errorMessage.value = err.message ?: "Failed to record transaction"
+            }
+        }
+    }
+}

@@ -1,0 +1,247 @@
+package com.hisab360.app.feature.settings
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.hisab360.app.core.database.HisabDatabase
+import com.hisab360.app.core.database.entity.SyncOperationEntity
+import com.hisab360.app.core.network.SupabaseClient
+import com.hisab360.app.core.security.AppThemeMode
+import com.hisab360.app.core.security.SecurityPreferences
+import com.hisab360.app.core.sync.SyncEngine
+import com.hisab360.app.core.sync.SyncRunStatus
+import com.hisab360.app.core.utilities.AppResult
+import com.hisab360.app.core.utilities.MoneyFormatter
+import com.hisab360.app.data.repository.LedgerRepository
+import com.hisab360.app.feature.sms.SmsInboxScanner
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import javax.inject.Inject
+
+data class SettingsUiState(
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val appLockEnabled: Boolean = false,
+    val biometricEnabled: Boolean = false,
+    val smsConsentGranted: Boolean = false,
+    val hasSmsPermission: Boolean = false,
+    val isSupabaseConfigured: Boolean = false,
+    val isSignedIn: Boolean = false,
+    val userEmail: String = "",
+    val lastSyncTimestamp: Long = 0L,
+    val pendingSyncCount: Int = 0,
+    val conflicts: List<SyncOperationEntity> = emptyList(),
+    val syncStatus: SyncRunStatus = SyncRunStatus.Idle,
+    val isDemoLoaded: Boolean = false,
+    val trialBalanceText: String = "",
+    val statusMessage: String? = null
+)
+
+@HiltViewModel
+class SettingsViewModel @Inject constructor(
+    private val db: HisabDatabase,
+    private val prefs: SecurityPreferences,
+    private val supabase: SupabaseClient,
+    private val syncEngine: SyncEngine,
+    private val ledgerRepository: LedgerRepository,
+    private val smsInboxScanner: SmsInboxScanner
+) : ViewModel() {
+
+    private val statusMessage = MutableStateFlow<String?>(null)
+    private val trialBalanceText = MutableStateFlow("")
+    private val isDemoLoaded = MutableStateFlow(prefs.isDemoDataLoaded())
+    private val isSignedIn = MutableStateFlow(supabase.hasActiveSession())
+
+    val uiState: StateFlow<SettingsUiState> = combine(
+        prefs.themeMode,
+        prefs.isAppLockEnabled,
+        prefs.isBiometricEnabled,
+        prefs.smsConsentGranted,
+        syncEngine.observePendingCount(),
+        syncEngine.observeConflicts(),
+        syncEngine.status,
+        isDemoLoaded,
+        trialBalanceText,
+        isSignedIn,
+        statusMessage
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        SettingsUiState(
+            themeMode = values[0] as AppThemeMode,
+            appLockEnabled = values[1] as Boolean,
+            biometricEnabled = values[2] as Boolean,
+            smsConsentGranted = values[3] as Boolean,
+            hasSmsPermission = smsInboxScanner.hasSmsPermission(),
+            isSupabaseConfigured = supabase.isConfigured(),
+            isSignedIn = values[9] as Boolean,
+            userEmail = prefs.getUserEmail(),
+            lastSyncTimestamp = prefs.getLastSyncTimestamp(),
+            pendingSyncCount = values[4] as Int,
+            conflicts = values[5] as List<SyncOperationEntity>,
+            syncStatus = values[6] as SyncRunStatus,
+            isDemoLoaded = values[7] as Boolean,
+            trialBalanceText = values[8] as String,
+            statusMessage = values[10] as String?
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
+
+    fun setThemeMode(mode: AppThemeMode) = prefs.setThemeMode(mode)
+
+    fun configurePin(pin: String) {
+        if (prefs.setPin(pin)) {
+            statusMessage.value = "App PIN enabled and hashed via PBKDF2."
+        } else {
+            statusMessage.value = "PIN must be 4 to 6 numeric digits."
+        }
+    }
+
+    fun disablePin() {
+        prefs.clearPin()
+        statusMessage.value = "App lock disabled."
+    }
+
+    fun setBiometricEnabled(enabled: Boolean) {
+        prefs.setBiometricEnabled(enabled)
+    }
+
+    fun setSmsConsent(granted: Boolean) {
+        prefs.setSmsConsentGranted(granted)
+        statusMessage.value = if (granted) "SMS detection consent recorded." else "SMS detection disabled."
+    }
+
+    fun scanRecentSmsNow() {
+        viewModelScope.launch {
+            val res = smsInboxScanner.scanRecentBankSms()
+            statusMessage.value = "Scanned ${res.scannedCount} messages: ${res.importedForReviewCount} added for review, ${res.skippedDuplicatesCount} duplicates skipped."
+        }
+    }
+
+    fun verifyTrialBalance() {
+        viewModelScope.launch {
+            val (debits, credits) = ledgerRepository.getTrialBalance()
+            val balanced = debits == credits
+            trialBalanceText.value = if (balanced) {
+                "Balanced Ledger: Debits = Credits = ${MoneyFormatter.formatInr(debits)}"
+            } else {
+                "IMBALANCE DETECTED: DR ${MoneyFormatter.formatInr(debits)} vs CR ${MoneyFormatter.formatInr(credits)}"
+            }
+        }
+    }
+
+    fun loadDemoData() {
+        viewModelScope.launch {
+            ledgerRepository.loadDemoData()
+            isDemoLoaded.value = true
+            statusMessage.value = "Demo accounts and transactions loaded (labeled Demo)."
+        }
+    }
+
+    fun removeDemoData() {
+        viewModelScope.launch {
+            ledgerRepository.removeDemoData()
+            isDemoLoaded.value = false
+            statusMessage.value = "Demo data reversed and removed."
+        }
+    }
+
+    fun signIn(email: String, password: String) {
+        viewModelScope.launch {
+            when (val res = supabase.signIn(email, password)) {
+                is AppResult.Success -> {
+                    isSignedIn.value = true
+                    statusMessage.value = "Signed in as ${res.data.email}"
+                }
+                is AppResult.Error -> statusMessage.value = res.message
+            }
+        }
+    }
+
+    fun signUp(email: String, password: String) {
+        viewModelScope.launch {
+            when (val res = supabase.signUp(email, password)) {
+                is AppResult.Success -> {
+                    isSignedIn.value = true
+                    statusMessage.value = "Account created & signed in as ${res.data.email}"
+                }
+                is AppResult.Error -> statusMessage.value = res.message
+            }
+        }
+    }
+
+    fun resetPassword(email: String) {
+        viewModelScope.launch {
+            when (val res = supabase.sendPasswordReset(email)) {
+                is AppResult.Success -> statusMessage.value = "Password reset email sent."
+                is AppResult.Error -> statusMessage.value = res.message
+            }
+        }
+    }
+
+    fun signOut() {
+        supabase.signOut()
+        isSignedIn.value = false
+        statusMessage.value = "Signed out from cloud."
+    }
+
+    fun syncNow() {
+        viewModelScope.launch {
+            syncEngine.syncNow()
+        }
+    }
+
+    fun resolveConflictKeepLocal(op: SyncOperationEntity) {
+        viewModelScope.launch {
+            syncEngine.resolveConflictKeepLocal(op)
+            statusMessage.value = "Kept local version and pushed to cloud."
+        }
+    }
+
+    fun resolveConflictAcceptServer(op: SyncOperationEntity) {
+        viewModelScope.launch {
+            syncEngine.resolveConflictAcceptServer(op)
+            statusMessage.value = "Accepted server state."
+        }
+    }
+
+    fun exportAllBackupJson(context: Context) {
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                val userId = ledgerRepository.activeUserId()
+                val txns = db.transactionDao().getAllOnce(userId)
+                val accs = db.accountDao().getAllOnce(userId)
+                val loans = db.loanDao().getLoansOnce(userId)
+                val outDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                val outFile = File(outDir, "hisab360_backup_${System.currentTimeMillis()}.json")
+                outFile.writeText(
+                    """{"accounts":${accs.size},"transactions":${txns.size},"loans":${loans.size},"exportedAt":${System.currentTimeMillis()}}"""
+                )
+                outFile
+            }
+            statusMessage.value = "Backup summary saved to ${file.name}"
+        }
+    }
+
+    fun wipeAllLocalData() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                db.clearAllTables()
+            }
+            prefs.clearAllPreferences()
+            ledgerRepository.ensureBootstrapped()
+            isDemoLoaded.value = false
+            isSignedIn.value = false
+            statusMessage.value = "All local financial records cleared."
+        }
+    }
+
+    fun clearMessage() {
+        statusMessage.value = null
+    }
+}

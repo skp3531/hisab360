@@ -1,0 +1,85 @@
+package com.hisab360.app
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import com.hisab360.app.core.designsystem.Hisab360Theme
+import com.hisab360.app.data.repository.DashboardSummary
+import com.hisab360.app.feature.authentication.AppLockScreen
+import com.hisab360.app.feature.dashboard.DashboardScreen
+import com.hisab360.app.feature.dashboard.DashboardUiState
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
+class HisabUiTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun dashboardDisplaysFormattedBalanceAndEmptyTransactionsPrompt() {
+        composeRule.setContent {
+            Hisab360Theme {
+                DashboardScreen(
+                    state = DashboardUiState(
+                        summary = DashboardSummary(
+                            totalAvailableBalancePaise = 12_500_000L,
+                            monthlyIncomePaise = 9_500_000L,
+                            monthlyExpensesPaise = 3_200_000L,
+                            monthlySavingsPaise = 6_300_000L
+                        )
+                    ),
+                    onPreviousMonth = {},
+                    onNextMonth = {},
+                    onSelectAccount = {},
+                    onOpenActivity = {},
+                    onOpenEmis = {},
+                    onOpenAccounts = {},
+                    onQuickAddExpense = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("₹1,25,000.00").assertIsDisplayed()
+        composeRule.onNodeWithText("No transactions yet").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun appLockScreenUnlocksOnValidPinAndShowsErrorOnInvalidPin() {
+        var unlocked = false
+        composeRule.setContent {
+            Hisab360Theme {
+                AppLockScreen(
+                    biometricAvailable = false,
+                    onVerifyPin = { it == "1234" },
+                    onBiometricClick = {},
+                    onUnlocked = { unlocked = true }
+                )
+            }
+        }
+
+        // Wrong PIN
+        composeRule.onNodeWithText("9").performScrollTo().performClick()
+        composeRule.onNodeWithText("9").performClick()
+        composeRule.onNodeWithText("9").performClick()
+        composeRule.onNodeWithText("9").performClick()
+        composeRule.onNodeWithText("Unlock").performScrollTo().performClick()
+        composeRule.onNodeWithText("Incorrect PIN. Try again.").performScrollTo().assertIsDisplayed()
+
+        // Correct PIN
+        composeRule.onNodeWithText("1").performScrollTo().performClick()
+        composeRule.onNodeWithText("2").performScrollTo().performClick()
+        composeRule.onNodeWithText("3").performScrollTo().performClick()
+        composeRule.onNodeWithText("4").performScrollTo().performClick()
+        composeRule.onNodeWithText("Unlock").performScrollTo().performClick()
+        assertTrue(unlocked)
+    }
+}

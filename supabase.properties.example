@@ -1,0 +1,4 @@
+# Copy this file to supabase.properties (which is gitignored) and fill in your project credentials.
+# Never commit real Supabase credentials or service-role keys.
+SUPABASE_URL=
+SUPABASE_ANON_KEY=
