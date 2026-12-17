@@ -4,15 +4,16 @@ sealed class HisabTab(val route: String, val label: String) {
     data object Home : HisabTab("home", "Home")
     data object Activity : HisabTab("activity", "Activity")
     data object Accounts : HisabTab("accounts", "Accounts")
-    data object Emis : HisabTab("emis", "EMIs")
+    data object Insights : HisabTab("insights", "Insights")
     data object More : HisabTab("more", "More")
 
     companion object {
-        val entries = listOf(Home, Activity, Accounts, Emis, More)
+        val entries = listOf(Home, Activity, Accounts, Insights, More)
     }
 }
 
 sealed class HisabRoute(val route: String) {
+    data object Emis : HisabRoute("emis")
     data object Budgets : HisabRoute("budgets")
     data object Reports : HisabRoute("reports")
     data object ImportStatement : HisabRoute("import_statement")

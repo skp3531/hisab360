@@ -169,6 +169,22 @@ class SyncEngine @Inject constructor(
         collect(pushLedgerAccounts(authUserId))
         collect(pushBudgets(authUserId))
 
+        // Self-heal legacy false-positive FK (23503) conflicts queued by earlier builds
+        for (conflictOp in syncDao.getConflictsOnce(userId)) {
+            if (isForeignKeyErrorSnapshot(conflictOp.serverSnapshotJson)) {
+                syncDao.upsert(
+                    conflictOp.copy(
+                        isConflict = false,
+                        serverSnapshotJson = null,
+                        lastError = null,
+                        attemptCount = 0,
+                        nextRetryAtEpochMillis = 0L,
+                        updatedAt = now
+                    )
+                )
+            }
+        }
+
         // 3. Process queued operations (transactions before journal_entries)
         val queue = syncDao.getReadyOperations(userId, now).sortedBy { op ->
             when (op.entityType) {
@@ -182,12 +198,21 @@ class SyncEngine @Inject constructor(
         for (op in queue) {
             val normalizedPayload = ensurePayloadUserIdAndTimestamps(op.payloadJson, authUserId, now)
             val conflictCols = conflictColumnsForTable(op.entityType)
-            val result = supabase.upsertRecord(
+            var result = supabase.upsertRecord(
                 table = op.entityType,
                 payloadJson = normalizedPayload,
                 expectedBaseVersion = if (op.entityType == "journal_entries") null else op.baseVersion,
                 onConflictColumns = conflictCols
             )
+            if (result is AppResult.Error && result.message.contains("23503")) {
+                pushMissingParentDependencies(op.entityType, normalizedPayload, authUserId)
+                result = supabase.upsertRecord(
+                    table = op.entityType,
+                    payloadJson = normalizedPayload,
+                    expectedBaseVersion = if (op.entityType == "journal_entries") null else op.baseVersion,
+                    onConflictColumns = conflictCols
+                )
+            }
             when (result) {
                 is AppResult.Success -> {
                     syncDao.deleteById(op.id)
@@ -932,12 +957,23 @@ class SyncEngine @Inject constructor(
             )
         )
 
-        val result = supabase.upsertRecord(
+        val normalizedPayload = ensurePayloadUserIdAndTimestamps(operation.payloadJson, authUserId, now)
+        val conflictCols = conflictColumnsForTable(operation.entityType)
+        var result = supabase.upsertRecord(
             table = operation.entityType,
-            payloadJson = ensurePayloadUserIdAndTimestamps(operation.payloadJson, authUserId, now),
+            payloadJson = normalizedPayload,
             expectedBaseVersion = null,
-            onConflictColumns = conflictColumnsForTable(operation.entityType)
+            onConflictColumns = conflictCols
         )
+        if (result is AppResult.Error && result.message.contains("23503")) {
+            pushMissingParentDependencies(operation.entityType, normalizedPayload, authUserId)
+            result = supabase.upsertRecord(
+                table = operation.entityType,
+                payloadJson = normalizedPayload,
+                expectedBaseVersion = null,
+                onConflictColumns = conflictCols
+            )
+        }
         if (result is AppResult.Success) {
             syncDao.deleteById(operation.id)
             markLocalSynced(operation.entityType, operation.entityId)
@@ -986,5 +1022,120 @@ class SyncEngine @Inject constructor(
         }
         syncDao.deleteById(operation.id)
         AppResult.Success(Unit)
+    }
+
+    private fun isForeignKeyErrorSnapshot(raw: String?): Boolean {
+        if (raw.isNullOrBlank()) return false
+        return raw.contains("\"23503\"") ||
+            (raw.contains("Key is not present in table") && !raw.contains("\"amount_paise\"") && !raw.contains("\"id\""))
+    }
+
+    private suspend fun pushMissingParentDependencies(
+        entityType: String,
+        payloadJson: String,
+        authUserId: String
+    ) {
+        val obj = runCatching { json.parseToJsonElement(payloadJson).jsonObject }.getOrNull() ?: return
+        when (entityType) {
+            "transactions" -> {
+                val accIds = listOfNotNull(
+                    obj["source_account_id"]?.jsonPrimitive?.contentOrNull,
+                    obj["destination_account_id"]?.jsonPrimitive?.contentOrNull
+                ).toSet()
+                for (acc in db.accountDao().getAllOnce(authUserId).filter { it.id in accIds }) {
+                    val p = buildJsonObject {
+                        put("id", acc.id)
+                        put("user_id", authUserId)
+                        put("name", acc.name)
+                        put("bank_name", acc.bankName)
+                        put("type", acc.type.name)
+                        put("masked_number", acc.maskedNumber)
+                        put("opening_balance_paise", acc.openingBalancePaise)
+                        put("opening_date_epoch_millis", acc.openingDateEpochMillis)
+                        put("current_balance_paise", acc.currentBalancePaise)
+                        put("reconciled_balance_paise", acc.reconciledBalancePaise)
+                        put("last_reconciled_at", acc.lastReconciledAt)
+                        put("currency", acc.currency)
+                        put("status", acc.status.name)
+                        put("include_in_total_balance", acc.includeInTotalBalance)
+                        put("timezone", acc.timezone)
+                        put("created_at", acc.createdAt)
+                        put("updated_at", acc.updatedAt)
+                        put("deleted_at", acc.deletedAt)
+                        put("version", acc.version)
+                    }.toString()
+                    supabase.upsertRecord("accounts", p)
+                }
+                val appId = obj["upi_app_id"]?.jsonPrimitive?.contentOrNull
+                if (appId != null) {
+                    db.paymentAppDao().getAppsOnce(authUserId).firstOrNull { it.id == appId }?.let { app ->
+                        val p = buildJsonObject {
+                            put("id", app.id)
+                            put("user_id", authUserId)
+                            put("provider", app.provider.name)
+                            put("display_name", app.displayName)
+                            put("upi_handle", app.upiHandle)
+                            put("is_active", app.isActive)
+                            put("created_at", app.createdAt)
+                            put("updated_at", app.updatedAt)
+                            put("deleted_at", app.deletedAt)
+                            put("version", app.version)
+                        }.toString()
+                        supabase.upsertRecord("payment_apps", p)
+                    }
+                }
+                val catId = obj["category_id"]?.jsonPrimitive?.contentOrNull
+                if (catId != null) {
+                    db.categoryDao().getAllOnce(authUserId).firstOrNull { it.id == catId }?.let { cat ->
+                        val p = buildJsonObject {
+                            put("id", cat.id)
+                            put("user_id", authUserId)
+                            put("name", cat.name)
+                            put("kind", cat.kind.name)
+                            put("icon_key", cat.iconKey)
+                            put("color_hex", cat.colorHex)
+                            put("is_default", cat.isDefault)
+                            put("created_at", cat.createdAt)
+                            put("updated_at", cat.updatedAt)
+                            put("deleted_at", cat.deletedAt)
+                            put("version", cat.version)
+                        }.toString()
+                        supabase.upsertRecord("categories", p, onConflictColumns = "user_id,name,kind")
+                    }
+                }
+            }
+            "journal_entries" -> {
+                val txnId = obj["transaction_id"]?.jsonPrimitive?.contentOrNull ?: return
+                val txn = db.transactionDao().getById(txnId) ?: return
+                val txnPayload = buildJsonObject {
+                    put("id", txn.id)
+                    put("user_id", authUserId)
+                    put("source_account_id", txn.sourceAccountId)
+                    put("destination_account_id", txn.destinationAccountId)
+                    put("credit_card_id", txn.creditCardId)
+                    put("loan_id", txn.loanId)
+                    put("amount_paise", txn.amountPaise)
+                    put("type", txn.type.name)
+                    put("category_name", txn.categoryName)
+                    put("merchant", txn.merchant)
+                    put("description", txn.description)
+                    put("effective_at", txn.effectiveAt)
+                    put("effective_timezone", txn.effectiveTimezone)
+                    put("payment_method", txn.paymentMethod.name)
+                    put("upi_app_id", txn.upiAppId)
+                    put("reference_number", txn.referenceNumber)
+                    put("capture_source", txn.captureSource.name)
+                    put("verification_status", txn.verificationStatus.name)
+                    put("reversed_transaction_id", txn.reversedTransactionId)
+                    put("is_recurring_instance", txn.isRecurringInstance)
+                    put("created_at", txn.createdAt)
+                    put("updated_at", txn.updatedAt)
+                    put("deleted_at", txn.deletedAt)
+                    put("version", txn.version)
+                }.toString()
+                pushMissingParentDependencies("transactions", txnPayload, authUserId)
+                supabase.upsertRecord("transactions", txnPayload)
+            }
+        }
     }
 }

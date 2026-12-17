@@ -1,6 +1,8 @@
 package com.hisab360.app.feature.accounts
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -11,8 +13,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalance
@@ -21,9 +26,9 @@ import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -45,12 +51,14 @@ import com.hisab360.app.core.database.UpiProviderType
 import com.hisab360.app.core.database.entity.AccountEntity
 import com.hisab360.app.core.database.entity.CreditCardEntity
 import com.hisab360.app.core.database.entity.PaymentAppEntity
+import com.hisab360.app.core.designsystem.AccountCard
+import com.hisab360.app.core.designsystem.AppHeader
 import com.hisab360.app.core.designsystem.EmptyStateView
-import com.hisab360.app.core.designsystem.ExpenseRed
 import com.hisab360.app.core.designsystem.HisabCard
-import com.hisab360.app.core.designsystem.IncomeGreen
+import com.hisab360.app.core.designsystem.HisabTheme
 import com.hisab360.app.core.designsystem.SectionHeader
-import com.hisab360.app.core.designsystem.WarningAmber
+import com.hisab360.app.core.designsystem.SummaryCard
+import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.core.utilities.MoneyFormatter
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -68,11 +76,32 @@ fun AccountsScreen(
     var cardStatementTarget by remember { mutableStateOf<CreditCardEntity?>(null) }
     var linkUpiTarget by remember { mutableStateOf<PaymentAppEntity?>(null) }
 
+    val bankAccounts = remember(state.accounts) {
+        state.accounts.filter { it.type != AccountType.CASH && it.type != AccountType.WALLET }
+    }
+    val cashWallets = remember(state.accounts) {
+        state.accounts.filter { it.type == AccountType.CASH || it.type == AccountType.WALLET }
+    }
+    val totalAvailablePaise = remember(state.accounts) {
+        state.accounts
+            .filter { it.status == AccountStatus.ACTIVE && it.includeInTotalBalance }
+            .sumOf { it.currentBalancePaise }
+    }
+
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(HisabTheme.colors.background),
         contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item {
+            AppHeader(
+                title = "My Accounts",
+                subtitle = "${state.accounts.count { it.status == AccountStatus.ACTIVE }} active accounts"
+            )
+        }
+
         if (state.message != null) {
             item {
                 HisabCard {
@@ -87,21 +116,29 @@ fun AccountsScreen(
             }
         }
 
-        // Bank, Cash & Wallet Accounts
+        item {
+            SummaryCard(
+                title = "Total Available Balance",
+                value = MoneyFormatter.formatInr(totalAvailablePaise),
+                supportingText = "${bankAccounts.size} bank accounts • ${cashWallets.size} cash & wallets • ${state.cards.size} cards"
+            )
+        }
+
+        // Section 1: Bank Accounts
         item {
             SectionHeader(
-                title = "Bank, Cash & Wallets",
+                title = "Bank Accounts",
                 actionLabel = "+ Add Account",
                 onActionClick = { showAddAccount = true }
             )
         }
 
-        if (state.accounts.isEmpty()) {
+        if (bankAccounts.isEmpty()) {
             item {
                 HisabCard {
                     EmptyStateView(
-                        title = "No accounts added",
-                        subtitle = "Add your savings/current accounts or cash wallet to track reconciled balances.",
+                        title = "No bank accounts added",
+                        subtitle = "Add your savings or current accounts to track reconciled balances.",
                         icon = Icons.Outlined.AccountBalance,
                         actionLabel = "Add Account",
                         onAction = { showAddAccount = true }
@@ -109,47 +146,58 @@ fun AccountsScreen(
                 }
             }
         } else {
-            items(state.accounts, key = { it.id }) { acc ->
-                HisabCard {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(acc.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "${acc.bankName} • ${acc.type.name} ${acc.maskedNumber}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Text(
-                                MoneyFormatter.formatInr(acc.currentBalancePaise),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (acc.currentBalancePaise >= 0) IncomeGreen else ExpenseRed
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { reconcileTarget = acc }) {
-                                Text("Reconcile")
-                            }
-                            TextButton(onClick = { viewModel.toggleArchiveAccount(acc) }) {
-                                Text(if (acc.status == AccountStatus.ACTIVE) "Archive" else "Restore")
-                            }
-                        }
-                    }
-                }
+            items(bankAccounts, key = { it.id }) { acc ->
+                AccountCard(
+                    name = acc.name,
+                    subtitle = "${acc.bankName} • ${acc.maskedNumber.ifBlank { acc.type.name }}",
+                    balancePaise = acc.currentBalancePaise,
+                    isCash = false,
+                    isArchived = acc.status == AccountStatus.ARCHIVED,
+                    onReconcile = { reconcileTarget = acc },
+                    onToggleArchive = { viewModel.toggleArchiveAccount(acc) }
+                )
             }
         }
 
-        // UPI Apps linked to bank accounts
+        // Section 2: Cash & Wallets
         item {
             SectionHeader(
-                title = "UPI Apps & Linked Banks",
-                actionLabel = "+ Link UPI App",
+                title = "Cash & Wallets",
+                actionLabel = if (cashWallets.isEmpty()) "+ Add Wallet" else null,
+                onActionClick = if (cashWallets.isEmpty()) { { showAddAccount = true } } else null
+            )
+        }
+
+        if (cashWallets.isEmpty()) {
+            item {
+                HisabCard {
+                    EmptyStateView(
+                        title = "No cash wallets",
+                        subtitle = "Add a cash wallet to track ATM withdrawals and cash expenses.",
+                        actionLabel = "Add Cash Wallet",
+                        onAction = { showAddAccount = true }
+                    )
+                }
+            }
+        } else {
+            items(cashWallets, key = { it.id }) { wallet ->
+                AccountCard(
+                    name = wallet.name,
+                    subtitle = wallet.type.name,
+                    balancePaise = wallet.currentBalancePaise,
+                    isCash = true,
+                    isArchived = wallet.status == AccountStatus.ARCHIVED,
+                    onReconcile = { reconcileTarget = wallet },
+                    onToggleArchive = { viewModel.toggleArchiveAccount(wallet) }
+                )
+            }
+        }
+
+        // Section 3: UPI Apps
+        item {
+            SectionHeader(
+                title = "UPI Apps",
+                actionLabel = "+ Link UPI",
                 onActionClick = { showAddUpi = true }
             )
         }
@@ -159,7 +207,7 @@ fun AccountsScreen(
                 HisabCard {
                     EmptyStateView(
                         title = "No UPI apps linked",
-                        subtitle = "Link Google Pay, PhonePe, Paytm or BHIM to your bank account to track UPI spend without phantom balances.",
+                        subtitle = "Link Google Pay, PhonePe, or Paytm to a bank account without adding phantom balances.",
                         icon = Icons.Outlined.QrCode2,
                         actionLabel = "Link UPI App",
                         onAction = { showAddUpi = true }
@@ -178,22 +226,30 @@ fun AccountsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(HisabTheme.colors.accentContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Outlined.QrCode2, contentDescription = null, tint = HisabTheme.colors.accent, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(app.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(app.displayName, style = MaterialTheme.typography.titleMedium, color = HisabTheme.colors.textPrimary)
                             Text(
-                                text = "${app.provider.name.replace('_', ' ')} • ${app.upiHandle.ifBlank { "No VPA set" }}",
+                                text = if (linkedNames.isNotBlank()) "Linked to $linkedNames" else "Unlinked — tap Link Bank",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (isUnlinked) HisabTheme.colors.warning else HisabTheme.colors.accent
                             )
-                            Text(
-                                text = "Posts to: ${linkedNames.ifBlank { "Unlinked" }}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isUnlinked) WarningAmber else MaterialTheme.colorScheme.primary
-                            )
+                            if (app.upiHandle.isNotBlank()) {
+                                Text(app.upiHandle, style = MaterialTheme.typography.bodySmall, color = HisabTheme.colors.textSecondary)
+                            }
                         }
                         TextButton(onClick = { linkUpiTarget = app }) {
                             Text(if (linkedAccountIds.isEmpty()) "Link Bank" else "Change")
@@ -203,7 +259,7 @@ fun AccountsScreen(
             }
         }
 
-        // Credit Cards
+        // Section 4: Credit Cards
         item {
             SectionHeader(
                 title = "Credit Cards",
@@ -217,7 +273,7 @@ fun AccountsScreen(
                 HisabCard {
                     EmptyStateView(
                         title = "No credit cards",
-                        subtitle = "Track credit limits, utilization, billing cycles, card EMIs, and bill payments.",
+                        subtitle = "Track credit limits, available limits, payment due dates, and bill settlements.",
                         icon = Icons.Outlined.CreditCard,
                         actionLabel = "Add Credit Card",
                         onAction = { showAddCard = true }
@@ -231,19 +287,20 @@ fun AccountsScreen(
                     (card.outstandingPaise.toFloat() / card.creditLimitPaise.toFloat()).coerceIn(0f, 1f)
                 } else 0f
                 val utilPct = (utilFraction * 100).toInt()
+                val utilColor = if (utilPct > 70) HisabTheme.colors.expense else HisabTheme.colors.accent
 
                 HisabCard {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column {
-                                Text(card.nickname, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(card.nickname, style = MaterialTheme.typography.titleMedium, color = HisabTheme.colors.textPrimary)
                                 Text(
                                     "${card.bankName} ${card.maskedNumber} • Due day ${card.dueDayOfMonth}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = HisabTheme.colors.textSecondary
                                 )
                             }
                             Column(horizontalAlignment = Alignment.End) {
@@ -251,33 +308,37 @@ fun AccountsScreen(
                                     MoneyFormatter.formatInr(card.outstandingPaise),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (utilPct > 70) ExpenseRed else WarningAmber
+                                    color = if (card.outstandingPaise > 0L) HisabTheme.colors.expense else HisabTheme.colors.income
                                 )
                                 Text(
-                                    "Avail: ${MoneyFormatter.formatInr(available, showPaise = false)}",
+                                    "Avail ${MoneyFormatter.formatInr(available, showPaise = false)}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = HisabTheme.colors.textSecondary
                                 )
                             }
                         }
                         LinearProgressIndicator(
                             progress = { utilFraction },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = if (utilPct > 70) ExpenseRed else MaterialTheme.colorScheme.primary
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(6.dp)),
+                            color = utilColor,
+                            trackColor = HisabTheme.colors.surfaceMuted
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Limit: ${MoneyFormatter.formatInr(card.creditLimitPaise, showPaise = false)} ($utilPct% used)", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "Limit ${MoneyFormatter.formatInr(card.creditLimitPaise, showPaise = false)} ($utilPct% used)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HisabTheme.colors.textSecondary
+                            )
                             Row {
-                                TextButton(onClick = { cardStatementTarget = card }) {
-                                    Text("Statement")
-                                }
-                                TextButton(onClick = { cardEmiTarget = card }) {
-                                    Text("Convert EMI")
-                                }
+                                TextButton(onClick = { cardStatementTarget = card }) { Text("Statement") }
+                                TextButton(onClick = { cardEmiTarget = card }) { Text("EMI") }
                             }
                         }
                     }
@@ -298,13 +359,14 @@ fun AccountsScreen(
             title = { Text("Add Account") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Account Nickname") }, singleLine = true)
-                    OutlinedTextField(value = bank, onValueChange = { bank = it }, label = { Text("Bank / Institution") }, singleLine = true)
-                    OutlinedTextField(value = masked, onValueChange = { masked = it }, label = { Text("Last 4 digits") }, singleLine = true)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Account Nickname") }, placeholder = { Text("e.g., HDFC Salary") }, shape = RoundedCornerShape(12.dp), singleLine = true)
+                    OutlinedTextField(value = bank, onValueChange = { bank = it }, label = { Text("Bank / Institution") }, placeholder = { Text("e.g., HDFC Bank") }, shape = RoundedCornerShape(12.dp), singleLine = true)
+                    OutlinedTextField(value = masked, onValueChange = { masked = it }, label = { Text("Last 4 digits (Optional)") }, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                     OutlinedTextField(
                         value = opening,
                         onValueChange = { opening = it },
                         label = { Text("Opening Balance (₹)") },
+                        shape = RoundedCornerShape(12.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true
                     )
@@ -316,10 +378,13 @@ fun AccountsScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    viewModel.addAccount(name, bank, type, masked, opening)
-                    showAddAccount = false
-                }) { Text("Save") }
+                Button(
+                    onClick = {
+                        viewModel.addAccount(name, bank, type, masked, opening)
+                        showAddAccount = false
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showAddAccount = false }) { Text("Cancel") } }
         )
@@ -337,16 +402,20 @@ fun AccountsScreen(
                         value = actualBal,
                         onValueChange = { actualBal = it },
                         label = { Text("Actual Statement Balance (₹)") },
+                        shape = RoundedCornerShape(12.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true
                     )
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    viewModel.reconcileAccount(acc.id, actualBal)
-                    reconcileTarget = null
-                }) { Text("Reconcile") }
+                Button(
+                    onClick = {
+                        viewModel.reconcileAccount(acc.id, actualBal)
+                        reconcileTarget = null
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("Reconcile") }
             },
             dismissButton = { TextButton(onClick = { reconcileTarget = null }) { Text("Cancel") } }
         )
@@ -375,8 +444,8 @@ fun AccountsScreen(
                             )
                         }
                     }
-                    OutlinedTextField(value = displayName, onValueChange = { displayName = it }, label = { Text("Display Name") }, singleLine = true)
-                    OutlinedTextField(value = handle, onValueChange = { handle = it }, label = { Text("UPI ID / VPA (Optional)") }, singleLine = true)
+                    OutlinedTextField(value = displayName, onValueChange = { displayName = it }, label = { Text("Display Name") }, shape = RoundedCornerShape(12.dp), singleLine = true)
+                    OutlinedTextField(value = handle, onValueChange = { handle = it }, label = { Text("UPI ID / VPA (Optional)") }, shape = RoundedCornerShape(12.dp), singleLine = true)
                     Text("Link to Bank Account:", style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         state.accounts.filter { it.status == AccountStatus.ACTIVE }.forEach { acc ->
@@ -390,10 +459,13 @@ fun AccountsScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    viewModel.addUpiApp(provider, displayName, handle, linkedAccountId)
-                    showAddUpi = false
-                }) { Text("Link") }
+                Button(
+                    onClick = {
+                        viewModel.addUpiApp(provider, displayName, handle, linkedAccountId)
+                        showAddUpi = false
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("Link") }
             },
             dismissButton = { TextButton(onClick = { showAddUpi = false }) { Text("Cancel") } }
         )
@@ -414,13 +486,13 @@ fun AccountsScreen(
                     Text(
                         "Choose which bank account ${app.displayName} posts transactions to:",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = HisabTheme.colors.textSecondary
                     )
                     if (activeAccounts.isEmpty()) {
                         Text(
                             "No active bank accounts available. Add or restore a bank account first.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = WarningAmber
+                            color = HisabTheme.colors.warning
                         )
                     } else {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -441,7 +513,8 @@ fun AccountsScreen(
                         viewModel.linkUpiApp(app.id, selectedAccountId)
                         linkUpiTarget = null
                     },
-                    enabled = selectedAccountId.isNotBlank()
+                    enabled = selectedAccountId.isNotBlank(),
+                    shape = RoundedCornerShape(12.dp)
                 ) { Text("Save Link") }
             },
             dismissButton = { TextButton(onClick = { linkUpiTarget = null }) { Text("Cancel") } }
@@ -461,19 +534,22 @@ fun AccountsScreen(
             title = { Text("Add Credit Card") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = bank, onValueChange = { bank = it }, label = { Text("Bank Name") }, singleLine = true)
-                    OutlinedTextField(value = nickname, onValueChange = { nickname = it }, label = { Text("Card Nickname") }, singleLine = true)
-                    OutlinedTextField(value = last4, onValueChange = { last4 = it }, label = { Text("Last 4 digits") }, singleLine = true)
-                    OutlinedTextField(value = limit, onValueChange = { limit = it }, label = { Text("Credit Limit (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(value = outstanding, onValueChange = { outstanding = it }, label = { Text("Current Outstanding (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(value = dueDay, onValueChange = { dueDay = it }, label = { Text("Due Day of Month (1-31)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                    OutlinedTextField(value = bank, onValueChange = { bank = it }, label = { Text("Issuing Bank") }, shape = RoundedCornerShape(12.dp), singleLine = true)
+                    OutlinedTextField(value = nickname, onValueChange = { nickname = it }, label = { Text("Card Nickname") }, shape = RoundedCornerShape(12.dp), singleLine = true)
+                    OutlinedTextField(value = last4, onValueChange = { last4 = it }, label = { Text("Last 4 digits") }, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                    OutlinedTextField(value = limit, onValueChange = { limit = it }, label = { Text("Credit Limit (₹)") }, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    OutlinedTextField(value = outstanding, onValueChange = { outstanding = it }, label = { Text("Current Outstanding (₹)") }, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    OutlinedTextField(value = dueDay, onValueChange = { dueDay = it }, label = { Text("Due Day (1-31)") }, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    viewModel.addCreditCard(bank, nickname, last4, limit, outstanding, 20, dueDay.toIntOrNull() ?: 5)
-                    showAddCard = false
-                }) { Text("Save") }
+                Button(
+                    onClick = {
+                        viewModel.addCreditCard(bank, nickname, last4, limit, outstanding, 20, dueDay.toIntOrNull() ?: 5)
+                        showAddCard = false
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("Add Card") }
             },
             dismissButton = { TextButton(onClick = { showAddCard = false }) { Text("Cancel") } }
         )
@@ -488,21 +564,24 @@ fun AccountsScreen(
 
         AlertDialog(
             onDismissRequest = { cardEmiTarget = null },
-            title = { Text("Convert to Card EMI (${card.nickname})") },
+            title = { Text("Convert ${card.nickname} to EMI") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Purchase Description") }, singleLine = true)
-                    OutlinedTextField(value = principal, onValueChange = { principal = it }, label = { Text("Principal (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(value = rate, onValueChange = { rate = it }, label = { Text("Annual Interest Rate (%)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(value = fee, onValueChange = { fee = it }, label = { Text("Processing Fee (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(value = tenure, onValueChange = { tenure = it }, label = { Text("Tenure (Months)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Item / Plan Name") }, shape = RoundedCornerShape(12.dp), singleLine = true)
+                    OutlinedTextField(value = principal, onValueChange = { principal = it }, label = { Text("Principal (₹)") }, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    OutlinedTextField(value = rate, onValueChange = { rate = it }, label = { Text("Interest % p.a.") }, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    OutlinedTextField(value = fee, onValueChange = { fee = it }, label = { Text("Processing Fee (₹)") }, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    OutlinedTextField(value = tenure, onValueChange = { tenure = it }, label = { Text("Tenure (Months)") }, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    viewModel.convertCardSpendToEmi(card.id, title, principal, rate, fee, tenure.toIntOrNull() ?: 6)
-                    cardEmiTarget = null
-                }) { Text("Convert") }
+                Button(
+                    onClick = {
+                        viewModel.convertCardSpendToEmi(card.id, title, principal, rate, fee, tenure.toIntOrNull() ?: 6)
+                        cardEmiTarget = null
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("Create EMI") }
             },
             dismissButton = { TextButton(onClick = { cardEmiTarget = null }) { Text("Cancel") } }
         )
@@ -511,25 +590,26 @@ fun AccountsScreen(
     cardStatementTarget?.let { card ->
         var totalDue by remember { mutableStateOf(MoneyFormatter.paiseToPlainDecimal(card.outstandingPaise)) }
         var minDue by remember { mutableStateOf("0") }
-        var dueDate by remember {
-            val defaultDue = com.hisab360.app.core.utilities.DateTimeUtils.todayIst().plusDays(15)
-            mutableStateOf(com.hisab360.app.core.utilities.DateTimeUtils.formatDate(defaultDue))
-        }
+        var dueDateText by remember { mutableStateOf(DateTimeUtils.formatDate(DateTimeUtils.todayIst().plusDays(15))) }
+
         AlertDialog(
             onDismissRequest = { cardStatementTarget = null },
-            title = { Text("Record Statement (${card.nickname})") },
+            title = { Text("${card.nickname} Statement") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = totalDue, onValueChange = { totalDue = it }, label = { Text("Total Amount Due (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(value = minDue, onValueChange = { minDue = it }, label = { Text("Minimum Due (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(value = dueDate, onValueChange = { dueDate = it }, label = { Text("Due Date (DD/MM/YYYY)") }, singleLine = true)
+                    OutlinedTextField(value = totalDue, onValueChange = { totalDue = it }, label = { Text("Total Bill Due (₹)") }, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    OutlinedTextField(value = minDue, onValueChange = { minDue = it }, label = { Text("Minimum Due (₹)") }, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    OutlinedTextField(value = dueDateText, onValueChange = { dueDateText = it }, label = { Text("Due Date (DD/MM/YYYY)") }, shape = RoundedCornerShape(12.dp), singleLine = true)
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    viewModel.recordCardStatement(card.id, totalDue, minDue, dueDate)
-                    cardStatementTarget = null
-                }) { Text("Save Statement") }
+                Button(
+                    onClick = {
+                        viewModel.recordCardStatement(card.id, totalDue, minDue, dueDateText)
+                        cardStatementTarget = null
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { cardStatementTarget = null }) { Text("Cancel") } }
         )

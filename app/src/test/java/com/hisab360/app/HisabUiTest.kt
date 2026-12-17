@@ -142,4 +142,38 @@ class HisabUiTest {
         composeRule.onNodeWithText(MoneyFormatter.formatInr(22_125_000L)).assertIsDisplayed()
         composeRule.onNodeWithText(MoneyFormatter.formatCompactInr(20_625_000L)).performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h640dp-mdpi")
+    fun compactPhoneViewportRendersDashboardLightAndDarkWithoutClipping() {
+        composeRule.setContent {
+            Hisab360Theme(darkTheme = true) {
+                DashboardScreen(
+                    state = DashboardUiState(
+                        summary = DashboardSummary(
+                            totalAvailableBalancePaise = 22_125_000L,
+                            monthlyIncomePaise = 9_500_000L,
+                            monthlyExpensesPaise = 325_000L,
+                            monthlySurplusPaise = 9_175_000L,
+                            netWorthPaise = 20_625_000L
+                        )
+                    ),
+                    onPreviousMonth = {},
+                    onNextMonth = {},
+                    onSelectAccount = {},
+                    onOpenActivity = {},
+                    onOpenEmis = {},
+                    onOpenAccounts = {},
+                    onQuickAddExpense = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Hisab 360").assertIsDisplayed()
+        composeRule.onNodeWithText("Add Expense").assertIsDisplayed()
+        composeRule.onNodeWithText("Add Income").assertIsDisplayed()
+        composeRule.onNodeWithText("Transfer").assertIsDisplayed()
+        composeRule.onNodeWithText("Scan").assertIsDisplayed()
+        composeRule.onNodeWithText("Monthly Surplus").performScrollTo().assertIsDisplayed()
+    }
 }

@@ -109,9 +109,9 @@ class SecurityPreferences @Inject constructor(
     }
 
     private fun readThemeMode(): AppThemeMode {
-        val raw = prefs.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.name)
-        return runCatching { AppThemeMode.valueOf(raw ?: AppThemeMode.SYSTEM.name) }
-            .getOrDefault(AppThemeMode.SYSTEM)
+        val raw = prefs.getString(KEY_THEME_MODE, AppThemeMode.LIGHT.name)
+        return runCatching { AppThemeMode.valueOf(raw ?: AppThemeMode.LIGHT.name) }
+            .getOrDefault(AppThemeMode.LIGHT)
     }
 
     fun setSmsConsentGranted(granted: Boolean) {

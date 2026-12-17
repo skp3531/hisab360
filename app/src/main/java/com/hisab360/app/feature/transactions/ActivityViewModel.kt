@@ -23,6 +23,7 @@ data class ActivityUiState(
     val typeFilter: TransactionType? = null,
     val onlyPendingReview: Boolean = false,
     val transactions: List<TransactionEntity> = emptyList(),
+    val accountNames: Map<String, String> = emptyMap(),
     val pendingReviewCount: Int = 0,
     val statusMessage: String? = null
 )
@@ -40,11 +41,21 @@ class ActivityViewModel @Inject constructor(
 
     val uiState: StateFlow<ActivityUiState> = combine(
         ledgerRepository.observeTransactions(),
+        ledgerRepository.observeAccounts(),
         searchQuery,
         typeFilter,
         onlyPendingReview,
         statusMessage
-    ) { allTxns, query, type, pendingOnly, msg ->
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val allTxns = values[0] as List<TransactionEntity>
+        @Suppress("UNCHECKED_CAST")
+        val accounts = values[1] as List<com.hisab360.app.core.database.entity.AccountEntity>
+        val query = values[2] as String
+        val type = values[3] as TransactionType?
+        val pendingOnly = values[4] as Boolean
+        val msg = values[5] as String?
+
         val q = query.trim().lowercase()
         val filtered = allTxns.filter { txn ->
             val matchesQuery = q.isEmpty() ||
@@ -61,6 +72,7 @@ class ActivityViewModel @Inject constructor(
             typeFilter = type,
             onlyPendingReview = pendingOnly,
             transactions = filtered,
+            accountNames = accounts.associate { it.id to it.name },
             pendingReviewCount = allTxns.count { it.verificationStatus == VerificationStatus.PENDING_REVIEW },
             statusMessage = msg
         )

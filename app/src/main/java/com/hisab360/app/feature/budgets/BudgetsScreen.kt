@@ -42,11 +42,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.TopAppBarDefaults
+import com.hisab360.app.core.designsystem.BudgetCard
 import com.hisab360.app.core.designsystem.EmptyStateView
-import com.hisab360.app.core.designsystem.ExpenseRed
 import com.hisab360.app.core.designsystem.HisabCard
-import com.hisab360.app.core.designsystem.IncomeGreen
-import com.hisab360.app.core.designsystem.WarningAmber
+import com.hisab360.app.core.designsystem.HisabTheme
+import com.hisab360.app.core.designsystem.MonthSelectorBar
+import com.hisab360.app.core.designsystem.SummaryCard
 import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.core.utilities.MoneyFormatter
 
@@ -61,19 +64,22 @@ fun BudgetsScreen(
     var showAddCat by remember { mutableStateOf(false) }
 
     Scaffold(
+        containerColor = HisabTheme.colors.background,
         topBar = {
             TopAppBar(
-                title = { Text("Budgets • ${DateTimeUtils.formatMonthYear(state.selectedMonth)}") },
+                title = { Text("Budgets") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
+                    TextButton(onClick = { showAddCat = true }) { Text("+ Category") }
                     TextButton(onClick = { showEditBudget = true }) {
-                        Text(if (state.overview == null) "Set Budget" else "Edit")
+                        Text(if (state.overview == null) "Set Budget" else "Set Budget")
                     }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = HisabTheme.colors.background)
             )
         }
     ) { padding ->
@@ -82,7 +88,7 @@ fun BudgetsScreen(
                 .fillMaxSize()
                 .padding(padding),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (state.message != null) {
                 item {
@@ -96,14 +102,11 @@ fun BudgetsScreen(
             }
 
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    OutlinedButton(onClick = viewModel::previousMonth) { Text("Prev Month") }
-                    OutlinedButton(onClick = { showAddCat = true }) { Text("+ Category") }
-                    OutlinedButton(onClick = viewModel::nextMonth) { Text("Next Month") }
-                }
+                MonthSelectorBar(
+                    monthLabel = DateTimeUtils.formatMonthYear(state.selectedMonth),
+                    onPrevious = viewModel::previousMonth,
+                    onNext = viewModel::nextMonth
+                )
             }
 
             val overview = state.overview
@@ -112,65 +115,56 @@ fun BudgetsScreen(
                     HisabCard {
                         EmptyStateView(
                             title = "No budget set for this month",
-                            subtitle = "Set an overall monthly limit and category caps to track spending utilization.",
+                            subtitle = "Set a monthly budget and optional category caps to monitor spending.",
                             icon = Icons.Outlined.Savings,
-                            actionLabel = "Configure Budget",
+                            actionLabel = "Set Budget",
                             onAction = { showEditBudget = true }
                         )
                     }
                 }
             } else {
                 item {
-                    val progress = (overview.utilizationPercent / 100f).coerceIn(0f, 1f)
-                    val barColor = when {
-                        overview.isExceeded -> ExpenseRed
-                        overview.isOverThreshold -> WarningAmber
-                        else -> IncomeGreen
-                    }
-                    HisabCard {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Overall Monthly Budget", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(
-                                "${MoneyFormatter.formatInr(overview.totalSpentPaise)} spent of ${MoneyFormatter.formatInr(overview.overallLimitPaise)}",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = barColor)
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Utilization: ${overview.utilizationPercent}%", style = MaterialTheme.typography.bodySmall)
-                                Text(
-                                    "Remaining: ${MoneyFormatter.formatInr(overview.remainingPaise)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (overview.remainingPaise < 0) ExpenseRed else IncomeGreen
-                                )
-                            }
-                        }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SummaryCard(
+                            title = "Monthly Budget",
+                            value = MoneyFormatter.formatCompactInr(overview.overallLimitPaise),
+                            modifier = Modifier.weight(1f)
+                        )
+                        SummaryCard(
+                            title = "Total Spent",
+                            value = MoneyFormatter.formatCompactInr(overview.totalSpentPaise),
+                            valueColor = HisabTheme.colors.expense,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SummaryCard(
+                            title = "Remaining",
+                            value = MoneyFormatter.formatCompactInr(overview.remainingPaise),
+                            valueColor = if (overview.remainingPaise < 0L) HisabTheme.colors.expense else HisabTheme.colors.income,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
 
+                item {
+                    BudgetCard(
+                        categoryName = "Overall Monthly Budget",
+                        spentPaise = overview.totalSpentPaise,
+                        limitPaise = overview.overallLimitPaise,
+                        remainingPaise = overview.remainingPaise,
+                        utilizationPercent = overview.utilizationPercent,
+                        alertThresholdPercent = overview.alertThresholdPercent
+                    )
+                }
+
                 items(overview.categoryProgress, key = { it.categoryName }) { item ->
-                    val progress = (item.utilizationPercent / 100f).coerceIn(0f, 1f)
-                    val color = when {
-                        item.isExceeded -> ExpenseRed
-                        item.isOverThreshold -> WarningAmber
-                        else -> MaterialTheme.colorScheme.primary
-                    }
-                    HisabCard {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(item.categoryName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "${MoneyFormatter.formatInr(item.spentPaise, showPaise = false)} / ${MoneyFormatter.formatInr(item.limitPaise, showPaise = false)}",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = color)
-                            Text(
-                                text = "${item.utilizationPercent}% used • Remaining ${MoneyFormatter.formatInr(item.remainingPaise, showPaise = false)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (item.isExceeded) ExpenseRed else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                    BudgetCard(
+                        categoryName = item.categoryName,
+                        spentPaise = item.spentPaise,
+                        limitPaise = item.limitPaise,
+                        remainingPaise = item.remainingPaise,
+                        utilizationPercent = item.utilizationPercent,
+                        alertThresholdPercent = overview.alertThresholdPercent
+                    )
                 }
             }
         }

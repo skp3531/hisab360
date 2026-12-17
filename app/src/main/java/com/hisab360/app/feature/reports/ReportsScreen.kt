@@ -42,7 +42,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hisab360.app.core.designsystem.ExpenseRed
 import com.hisab360.app.core.designsystem.HisabCard
 import com.hisab360.app.core.designsystem.IncomeGreen
+import androidx.compose.material3.TopAppBarDefaults
+import com.hisab360.app.core.designsystem.FilterChipsRow
+import com.hisab360.app.core.designsystem.HisabTheme
 import com.hisab360.app.core.designsystem.LoadingStateView
+import com.hisab360.app.core.designsystem.MonthSelectorBar
+import com.hisab360.app.core.designsystem.SummaryCard
 import com.hisab360.app.core.designsystem.SectionHeader
 import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.core.utilities.MoneyFormatter
@@ -58,14 +63,16 @@ fun ReportsScreen(
     val context = LocalContext.current
 
     Scaffold(
+        containerColor = HisabTheme.colors.background,
         topBar = {
             TopAppBar(
-                title = { Text("Reports • ${DateTimeUtils.formatMonthYear(state.selectedMonth)}") },
+                title = { Text("Reports") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = HisabTheme.colors.background)
             )
         }
     ) { padding ->
@@ -83,23 +90,25 @@ fun ReportsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    OutlinedButton(onClick = viewModel::previousMonth) { Text("Prev") }
-                    Text(DateTimeUtils.formatMonthYear(state.selectedMonth), style = MaterialTheme.typography.titleMedium, modifier = Modifier.align(Alignment.CenterVertically))
-                    OutlinedButton(onClick = viewModel::nextMonth) { Text("Next") }
-                }
+                MonthSelectorBar(
+                    monthLabel = DateTimeUtils.formatMonthYear(state.selectedMonth),
+                    onPrevious = viewModel::previousMonth,
+                    onNext = viewModel::nextMonth
+                )
             }
 
             if (state.accounts.isNotEmpty()) {
                 item {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            FilterChip(selected = state.accountFilterId == null, onClick = { viewModel.selectAccount(null) }, label = { Text("All Accounts") })
-                        }
-                        items(state.accounts) { acc ->
-                            FilterChip(selected = state.accountFilterId == acc.id, onClick = { viewModel.selectAccount(acc.id) }, label = { Text(acc.name) })
-                        }
-                    }
+                    val chips = listOf<String?>(null) + state.accounts.map { it.id }
+                    FilterChipsRow(
+                        items = chips,
+                        selectedItem = state.accountFilterId,
+                        labelOf = { id ->
+                            if (id == null) "All Accounts"
+                            else state.accounts.firstOrNull { it.id == id }?.name ?: "Account"
+                        },
+                        onSelect = viewModel::selectAccount
+                    )
                 }
             }
 

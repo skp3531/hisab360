@@ -21,6 +21,8 @@ import com.hisab360.app.domain.validation.TransactionValidator
 import com.hisab360.app.domain.validation.ValidationResult
 import com.hisab360.app.core.database.PaymentMethod
 import com.hisab360.app.core.database.TransactionType
+import com.hisab360.app.core.database.VerificationStatus
+import com.hisab360.app.feature.reports.CategorySpendItem
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +47,7 @@ data class DashboardUiState(
     val upcomingInstallments: List<LoanInstallmentEntity> = emptyList(),
     val unpaidStatements: List<CardStatementEntity> = emptyList(),
     val recentTransactions: List<TransactionEntity> = emptyList(),
+    val topCategories: List<CategorySpendItem> = emptyList(),
     val isOnline: Boolean = true,
     val feedbackMessage: String? = null,
     val errorMessage: String? = null
@@ -104,12 +107,36 @@ class DashboardViewModel @Inject constructor(
         val allTxns = values[10] as List<TransactionEntity>
 
         val accId = values[1] as String?
-        val filteredRecent = allTxns.filter { txn ->
+        val month = values[0] as YearMonth
+        val (startMillis, endMillis) = DateTimeUtils.monthBounds(month)
+
+        val filteredTxns = allTxns.filter { txn ->
             accId == null || txn.sourceAccountId == accId || txn.destinationAccountId == accId
-        }.take(10)
+        }
+        val filteredRecent = filteredTxns.take(5)
+
+        val monthSpendTxns = filteredTxns.filter { txn ->
+            txn.effectiveAt in startMillis..endMillis &&
+                txn.verificationStatus != VerificationStatus.REVERSED &&
+                txn.reversedTransactionId == null &&
+                (txn.type == TransactionType.EXPENSE || txn.type == TransactionType.CREDIT_CARD_PURCHASE)
+        }
+        val totalSpend = monthSpendTxns.sumOf { it.amountPaise }.coerceAtLeast(1L)
+        val topCategories = monthSpendTxns
+            .groupBy { it.categoryName.ifBlank { "Other" } }
+            .map { (cat, rows) ->
+                val catTotal = rows.sumOf { it.amountPaise }
+                CategorySpendItem(
+                    categoryName = cat,
+                    totalPaise = catTotal,
+                    percentage = ((catTotal * 100L) / totalSpend).toInt().coerceIn(0, 100)
+                )
+            }
+            .sortedByDescending { it.totalPaise }
+            .take(4)
 
         DashboardUiState(
-            selectedMonth = values[0] as YearMonth,
+            selectedMonth = month,
             selectedAccountId = accId,
             summary = values[2] as DashboardSummary,
             accounts = accounts.filter { it.status == AccountStatus.ACTIVE },
@@ -120,6 +147,7 @@ class DashboardViewModel @Inject constructor(
             upcomingInstallments = upcomingEmis.take(5),
             unpaidStatements = unpaidBills.take(5),
             recentTransactions = filteredRecent,
+            topCategories = topCategories,
             isOnline = values[11] as Boolean,
             feedbackMessage = values[12] as String?,
             errorMessage = values[13] as String?

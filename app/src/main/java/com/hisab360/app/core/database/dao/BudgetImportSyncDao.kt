@@ -100,6 +100,9 @@ interface SyncOperationDao {
     @Query("SELECT * FROM sync_operations WHERE userId = :userId AND isConflict = 1 ORDER BY updatedAt DESC")
     fun observeConflicts(userId: String): Flow<List<SyncOperationEntity>>
 
+    @Query("SELECT * FROM sync_operations WHERE userId = :userId AND isConflict = 1 ORDER BY updatedAt DESC")
+    suspend fun getConflictsOnce(userId: String): List<SyncOperationEntity>
+
     @Query("SELECT COUNT(*) FROM sync_operations WHERE userId = :userId AND isConflict = 0")
     fun observePendingCount(userId: String): Flow<Int>
 

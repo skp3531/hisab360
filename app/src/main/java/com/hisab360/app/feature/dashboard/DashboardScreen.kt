@@ -1,5 +1,6 @@
 package com.hisab360.app.feature.dashboard
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,45 +15,55 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
-import androidx.compose.material.icons.automirrored.outlined.TrendingDown
-import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.CreditCard
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.outlined.ShoppingBag
+import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hisab360.app.core.database.TransactionType
 import com.hisab360.app.core.database.VerificationStatus
 import com.hisab360.app.core.database.entity.TransactionEntity
-import com.hisab360.app.core.designsystem.EmeraldAccent
+import com.hisab360.app.core.designsystem.AppHeader
+import com.hisab360.app.core.designsystem.BalanceCard
 import com.hisab360.app.core.designsystem.EmptyStateView
-import com.hisab360.app.core.designsystem.ExpenseRed
+import com.hisab360.app.core.designsystem.FilterChipsRow
 import com.hisab360.app.core.designsystem.HisabCard
-import com.hisab360.app.core.designsystem.IncomeGreen
-import com.hisab360.app.core.designsystem.NavyPrimary
+import com.hisab360.app.core.designsystem.HisabTheme
+import com.hisab360.app.core.designsystem.MonthSelectorBar
 import com.hisab360.app.core.designsystem.OfflineBanner
 import com.hisab360.app.core.designsystem.SectionHeader
 import com.hisab360.app.core.designsystem.StatusBadge
-import com.hisab360.app.core.designsystem.WarningAmber
-import com.hisab360.app.core.designsystem.WarningAmberBg
 import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.core.utilities.MoneyFormatter
+import java.util.Locale
+import kotlin.math.max
 
 @Composable
 fun DashboardScreen(
@@ -64,300 +75,251 @@ fun DashboardScreen(
     onOpenEmis: () -> Unit,
     onOpenAccounts: () -> Unit,
     onQuickAddExpense: () -> Unit,
+    onQuickAction: (TransactionType) -> Unit = { onQuickAddExpense() },
+    onOpenScan: () -> Unit = onOpenActivity,
+    onOpenCloudSync: () -> Unit = onOpenAccounts,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .background(HisabTheme.colors.background),
         contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Top Header
+        item {
+            AppHeader(
+                title = "Hisab 360",
+                subtitle = "Your money at a glance",
+                onProfileClick = onOpenCloudSync
+            )
+        }
+
         if (!state.isOnline) {
             item {
                 OfflineBanner()
             }
         }
 
-        // Month selector + Account filter
+        // Month selector + Account filter chips
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onPreviousMonth) {
-                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Previous month")
-                }
-                Text(
-                    text = DateTimeUtils.formatMonthYear(state.selectedMonth),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonthSelectorBar(
+                    monthLabel = DateTimeUtils.formatMonthYear(state.selectedMonth),
+                    onPrevious = onPreviousMonth,
+                    onNext = onNextMonth
                 )
-                IconButton(onClick = onNextMonth) {
-                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "Next month")
-                }
-            }
-
-            if (state.accounts.isNotEmpty()) {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(end = 16.dp)
-                ) {
-                    item {
-                        FilterChip(
-                            selected = state.selectedAccountId == null,
-                            onClick = { onSelectAccount(null) },
-                            label = { Text("All Accounts") }
-                        )
-                    }
-                    items(state.accounts) { acc ->
-                        FilterChip(
-                            selected = state.selectedAccountId == acc.id,
-                            onClick = { onSelectAccount(acc.id) },
-                            label = { Text(acc.name) }
-                        )
-                    }
+                if (state.accounts.isNotEmpty()) {
+                    val accountChips = listOf<String?>(null) + state.accounts.map { it.id }
+                    FilterChipsRow(
+                        items = accountChips,
+                        selectedItem = state.selectedAccountId,
+                        labelOf = { id ->
+                            if (id == null) "All Accounts"
+                            else state.accounts.firstOrNull { it.id == id }?.name ?: "Account"
+                        },
+                        onSelect = onSelectAccount
+                    )
                 }
             }
         }
 
         // Hero Balance Card
         item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(NavyPrimary, RoundedCornerShape(20.dp))
-                    .padding(20.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Reconciled Available Balance",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.78f)
-                    )
-                    Text(
-                        text = MoneyFormatter.formatInr(state.summary.totalAvailableBalancePaise),
-                        style = MaterialTheme.typography.displaySmall,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text("Income", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
-                            Text(
-                                text = MoneyFormatter.formatInr(state.summary.monthlyIncomePaise, showPaise = false),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = EmeraldAccent,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        Column {
-                            Text("Expenses", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
-                            Text(
-                                text = MoneyFormatter.formatInr(state.summary.monthlyExpensesPaise, showPaise = false),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color(0xFFFCA5A5),
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("Monthly Surplus", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
-                            Text(
-                                text = MoneyFormatter.formatInr(state.summary.monthlySurplusPaise, showPaise = false),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
+            BalanceCard(
+                subtitle = if (state.selectedAccountId == null) "Total Balance" else "Filtered Account Balance",
+                totalBalanceText = MoneyFormatter.formatInr(state.summary.totalAvailableBalancePaise),
+                incomeText = MoneyFormatter.formatInr(state.summary.monthlyIncomePaise, showPaise = false),
+                expenseText = MoneyFormatter.formatInr(state.summary.monthlyExpensesPaise, showPaise = false)
+            )
         }
 
-        // Net Worth / Assets / Liabilities Card
-        item {
-            HisabCard {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text("Total Assets", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            MoneyFormatter.formatCompactInr(state.summary.totalAssetsPaise),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = IncomeGreen
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Total Liabilities", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            MoneyFormatter.formatCompactInr(state.summary.totalLiabilitiesPaise),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ExpenseRed
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("Net Worth", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            MoneyFormatter.formatCompactInr(state.summary.netWorthPaise),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
-
-        // Pending review alert
-        if (state.summary.pendingReviewCount > 0) {
-            item {
-                HisabCard(
-                    containerColor = WarningAmberBg,
-                    onClick = onOpenActivity
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Outlined.NotificationsActive, contentDescription = null, tint = WarningAmber)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${state.summary.pendingReviewCount} entries awaiting verification",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = Color(0xFF78350F)
-                            )
-                            Text(
-                                text = "Tap to review detected SMS or imported statement rows",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF92400E)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Debt & Obligations Summary Row
+        // 4 Compact Quick Actions
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                HisabCard(
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenEmis
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Icon(Icons.Outlined.AccountBalance, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text("Monthly EMI", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            text = MoneyFormatter.formatInr(state.summary.monthlyEmiCommitmentPaise, showPaise = false),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Loan: ${MoneyFormatter.formatCompactInr(state.summary.totalLoanOutstandingPaise)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                HisabCard(
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenAccounts
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Icon(Icons.Outlined.CreditCard, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text("Card Outstanding", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            text = MoneyFormatter.formatInr(state.summary.totalCardOutstandingPaise, showPaise = false),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "${state.cards.size} active cards",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                QuickActionTile(
+                    label = "Add Expense",
+                    icon = Icons.Outlined.ArrowUpward,
+                    tint = HisabTheme.colors.expense,
+                    containerBg = HisabTheme.colors.expenseBg,
+                    onClick = { onQuickAction(TransactionType.EXPENSE) },
+                    modifier = Modifier.weight(1f)
+                )
+                QuickActionTile(
+                    label = "Add Income",
+                    icon = Icons.Outlined.ArrowDownward,
+                    tint = HisabTheme.colors.income,
+                    containerBg = HisabTheme.colors.incomeBg,
+                    onClick = { onQuickAction(TransactionType.INCOME) },
+                    modifier = Modifier.weight(1f)
+                )
+                QuickActionTile(
+                    label = "Transfer",
+                    icon = Icons.Outlined.SwapHoriz,
+                    tint = Color(0xFF2563EB),
+                    containerBg = Color(0xFFDBEAFE),
+                    onClick = { onQuickAction(TransactionType.TRANSFER) },
+                    modifier = Modifier.weight(1f)
+                )
+                QuickActionTile(
+                    label = "Scan",
+                    icon = Icons.Outlined.DocumentScanner,
+                    tint = HisabTheme.colors.accent,
+                    containerBg = HisabTheme.colors.accentContainer,
+                    onClick = onOpenScan,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
-        // Upcoming Payments
-        if (state.upcomingInstallments.isNotEmpty() || state.unpaidStatements.isNotEmpty()) {
-            item {
-                SectionHeader(title = "Upcoming Payments", actionLabel = "Manage", onActionClick = onOpenEmis)
-            }
-            items(state.upcomingInstallments.take(3)) { inst ->
-                val remaining = (inst.totalDuePaise - inst.paidAmountPaise).coerceAtLeast(0L)
-                val loanName = state.loans.firstOrNull { it.id == inst.loanId }?.name ?: "Loan EMI"
-                HisabCard {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("$loanName • EMI #${inst.installmentNumber}", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "Due ${DateTimeUtils.formatDate(inst.dueDateEpochMillis)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text(
-                            text = MoneyFormatter.formatInr(remaining),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = ExpenseRed
-                        )
-                    }
-                }
-            }
-            items(state.unpaidStatements.take(2)) { stmt ->
-                val cardName = state.cards.firstOrNull { it.id == stmt.creditCardId }?.nickname ?: "Credit Card"
-                val remaining = (stmt.totalDuePaise - stmt.paidAmountPaise).coerceAtLeast(0L)
-                HisabCard {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("$cardName Bill Due", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "Due ${DateTimeUtils.formatDate(stmt.dueDateEpochMillis)} • Min ${MoneyFormatter.formatInr(stmt.minimumDuePaise, showPaise = false)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text(
-                            text = MoneyFormatter.formatInr(remaining),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = WarningAmber
-                        )
-                    }
-                }
-            }
-        }
-
-        // Recent Transactions
+        // Monthly Overview: Surplus + Simple Income vs Expense Chart
         item {
-            SectionHeader(title = "Recent Activity", actionLabel = "See All", onActionClick = onOpenActivity)
+            val maxBar = max(1L, max(state.summary.monthlyIncomePaise, state.summary.monthlyExpensesPaise))
+            val incFraction = if (state.summary.monthlyIncomePaise == 0L) 0f
+            else (state.summary.monthlyIncomePaise.toFloat() / maxBar.toFloat()).coerceIn(0.06f, 1f)
+            val expFraction = if (state.summary.monthlyExpensesPaise == 0L) 0f
+            else (state.summary.monthlyExpensesPaise.toFloat() / maxBar.toFloat()).coerceIn(0.06f, 1f)
+
+            HisabCard {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Monthly Surplus",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HisabTheme.colors.textSecondary
+                            )
+                            Text(
+                                text = MoneyFormatter.formatInr(state.summary.monthlySurplusPaise, showPaise = false),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (state.summary.monthlySurplusPaise >= 0L) HisabTheme.colors.income else HisabTheme.colors.expense
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "Net Worth",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HisabTheme.colors.textSecondary
+                            )
+                            Text(
+                                text = MoneyFormatter.formatCompactInr(state.summary.netWorthPaise),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = HisabTheme.colors.textPrimary
+                            )
+                        }
+                    }
+
+                    HorizontalComparisonBar(
+                        label = "Income",
+                        amountText = MoneyFormatter.formatInr(state.summary.monthlyIncomePaise, showPaise = false),
+                        fraction = incFraction,
+                        barColor = HisabTheme.colors.income
+                    )
+                    HorizontalComparisonBar(
+                        label = "Expenses",
+                        amountText = MoneyFormatter.formatInr(state.summary.monthlyExpensesPaise, showPaise = false),
+                        fraction = expFraction,
+                        barColor = HisabTheme.colors.expense
+                    )
+                }
+            }
+        }
+
+        // Pending Review Notice (compact pill when items need review)
+        if (state.summary.pendingReviewCount > 0) {
+            item {
+                HisabCard(
+                    containerColor = HisabTheme.colors.warningBg,
+                    onClick = onOpenActivity
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.NotificationsActive,
+                            contentDescription = null,
+                            tint = HisabTheme.colors.warning,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = "${state.summary.pendingReviewCount} detected transactions awaiting review",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = if (HisabTheme.colors.isDark) HisabTheme.colors.warning else Color(0xFF92400E),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Top Spending by Category
+        if (state.topCategories.isNotEmpty()) {
+            item {
+                SectionHeader(title = "Spending by Category")
+            }
+            item {
+                HisabCard {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        state.topCategories.forEach { cat ->
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = cat.categoryName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = HisabTheme.colors.textPrimary
+                                    )
+                                    Text(
+                                        text = "${MoneyFormatter.formatInr(cat.totalPaise, showPaise = false)} (${cat.percentage}%)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = HisabTheme.colors.textSecondary,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { (cat.percentage / 100f).coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(6.dp)),
+                                    color = HisabTheme.colors.accent,
+                                    trackColor = HisabTheme.colors.surfaceMuted
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recent Transactions (Latest 5)
+        item {
+            SectionHeader(
+                title = "Recent Transactions",
+                actionLabel = "See All Transactions",
+                onActionClick = onOpenActivity
+            )
         }
 
         if (state.recentTransactions.isEmpty()) {
@@ -365,7 +327,7 @@ fun DashboardScreen(
                 HisabCard {
                     EmptyStateView(
                         title = "No transactions yet",
-                        subtitle = "Tap + to record an expense, income, or transfer — or import a bank statement.",
+                        subtitle = "Record an expense, income, or transfer — or scan a bank statement.",
                         icon = Icons.AutoMirrored.Outlined.ReceiptLong,
                         actionLabel = "Add First Entry",
                         onAction = onQuickAddExpense
@@ -373,16 +335,97 @@ fun DashboardScreen(
                 }
             }
         } else {
-            items(state.recentTransactions, key = { it.id }) { txn ->
-                TransactionRowCard(txn = txn, onClick = onOpenActivity)
+            items(state.recentTransactions.take(5), key = { it.id }) { txn ->
+                TransactionRowCard(
+                    txn = txn,
+                    accountName = state.accounts.firstOrNull {
+                        it.id == txn.sourceAccountId || it.id == txn.destinationAccountId
+                    }?.name,
+                    onClick = onOpenActivity
+                )
             }
         }
     }
 }
 
 @Composable
+private fun QuickActionTile(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    containerBg: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = HisabTheme.colors.surface,
+        border = BorderStroke(1.dp, HisabTheme.colors.border)
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (HisabTheme.colors.isDark) tint.copy(alpha = 0.20f) else containerBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = HisabTheme.colors.textPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun HorizontalComparisonBar(
+    label: String,
+    amountText: String,
+    fraction: Float,
+    barColor: Color
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = HisabTheme.colors.textSecondary)
+            Text(amountText, style = MaterialTheme.typography.titleSmall, color = HisabTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
+        }
+        LinearProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(8.dp)),
+            color = barColor,
+            trackColor = HisabTheme.colors.surfaceMuted
+        )
+    }
+}
+
+@Composable
 fun TransactionRowCard(
     txn: TransactionEntity,
+    accountName: String? = null,
     onClick: () -> Unit
 ) {
     val isReversal = txn.reversedTransactionId != null
@@ -398,54 +441,100 @@ fun TransactionRowCard(
         txn.type == TransactionType.BALANCE_ADJUSTMENT
 
     val amountColor = when {
-        isReversed || isReversal -> MaterialTheme.colorScheme.onSurfaceVariant
-        isIncomeLike -> IncomeGreen
-        isNeutral -> MaterialTheme.colorScheme.primary
-        else -> ExpenseRed
+        isReversed || isReversal -> HisabTheme.colors.textSecondary
+        isIncomeLike -> HisabTheme.colors.income
+        isNeutral -> HisabTheme.colors.textPrimary
+        else -> HisabTheme.colors.expense
+    }
+    val iconTint = when {
+        isReversed || isReversal -> HisabTheme.colors.textSecondary
+        isIncomeLike -> HisabTheme.colors.income
+        isNeutral -> Color(0xFF2563EB)
+        else -> HisabTheme.colors.expense
+    }
+    val iconBg = when {
+        isReversed || isReversal -> HisabTheme.colors.surfaceMuted
+        isIncomeLike -> HisabTheme.colors.incomeBg
+        isNeutral -> if (HisabTheme.colors.isDark) Color(0xFF1E3A5F) else Color(0xFFDBEAFE)
+        else -> HisabTheme.colors.expenseBg
+    }
+
+    val amountPrefix = when {
+        isIncomeLike -> "+"
+        isNeutral -> ""
+        else -> "-"
+    }
+    val formattedAmount = "$amountPrefix${MoneyFormatter.formatInr(txn.amountPaise)}"
+
+    val categoryLower = txn.categoryName.lowercase(Locale.ENGLISH)
+    val iconVector = when {
+        txn.type == TransactionType.TRANSFER -> Icons.Outlined.SwapHoriz
+        txn.type == TransactionType.CREDIT_CARD_PURCHASE || txn.type == TransactionType.CREDIT_CARD_PAYMENT -> Icons.Outlined.CreditCard
+        txn.type == TransactionType.LOAN_PAYMENT -> Icons.Outlined.AccountBalance
+        categoryLower.contains("grocer") -> Icons.Outlined.ShoppingCart
+        categoryLower.contains("food") || categoryLower.contains("dining") -> Icons.Outlined.Restaurant
+        categoryLower.contains("shop") -> Icons.Outlined.ShoppingBag
+        categoryLower.contains("travel") || categoryLower.contains("fuel") || categoryLower.contains("transport") -> Icons.Outlined.DirectionsCar
+        isIncomeLike -> Icons.Outlined.Payments
+        else -> Icons.AutoMirrored.Outlined.ReceiptLong
     }
 
     HisabCard(onClick = onClick) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = if (isIncomeLike) Icons.AutoMirrored.Outlined.TrendingUp else Icons.AutoMirrored.Outlined.TrendingDown,
-                contentDescription = null,
-                tint = amountColor,
-                modifier = Modifier.size(24.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(iconBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = iconVector,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
             Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = txn.merchant.ifBlank { txn.categoryName },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
+                    style = MaterialTheme.typography.titleMedium,
+                    color = HisabTheme.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                val originLabel = when {
-                    txn.isDemoData -> "Demo"
-                    else -> txn.captureSource.name
+                val subtitleParts = buildList {
+                    add(if (txn.type == TransactionType.TRANSFER) "Internal Transfer" else txn.categoryName)
+                    add(DateTimeUtils.formatDate(txn.effectiveAt))
+                    if (!accountName.isNullOrBlank()) add(accountName)
+                    if (txn.isDemoData) add("Demo")
                 }
                 Text(
-                    text = "${txn.categoryName} • ${DateTimeUtils.formatDate(txn.effectiveAt)} • ${txn.paymentMethod.name} ($originLabel)",
+                    text = subtitleParts.joinToString(" • "),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = HisabTheme.colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 if (txn.verificationStatus != VerificationStatus.VERIFIED || isReversal) {
                     Spacer(modifier = Modifier.height(4.dp))
                     StatusBadge(
                         label = if (isReversal) "REVERSAL" else txn.verificationStatus.name.replace('_', ' '),
-                        containerColor = WarningAmberBg,
-                        contentColor = Color(0xFF92400E)
+                        containerColor = HisabTheme.colors.warningBg,
+                        contentColor = if (HisabTheme.colors.isDark) HisabTheme.colors.warning else Color(0xFF92400E)
                     )
                 }
             }
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = MoneyFormatter.formatInr(
-                    txn.amountPaise,
-                    showPlusSign = isIncomeLike
-                ),
-                style = MaterialTheme.typography.titleSmall,
+                text = formattedAmount,
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = amountColor
             )

@@ -38,6 +38,8 @@ import com.hisab360.app.core.database.entity.CreditCardEntity
 import com.hisab360.app.core.database.entity.LoanEntity
 import com.hisab360.app.core.database.entity.PaymentAppEntity
 import com.hisab360.app.core.designsystem.ExpenseRed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.hisab360.app.core.designsystem.HisabTheme
 import com.hisab360.app.core.utilities.DateTimeUtils
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -86,6 +88,7 @@ fun QuickEntrySheet(
     var dateText by remember { mutableStateOf(DateTimeUtils.formatDate(DateTimeUtils.todayIst())) }
     var useCardForExpense by remember { mutableStateOf(false) }
     var isPositiveAdjustment by remember { mutableStateOf(true) }
+    var showAdvanced by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
 
     val availableCategories = remember(selectedType, categories) {
@@ -132,8 +135,10 @@ fun QuickEntrySheet(
             OutlinedTextField(
                 value = amountText,
                 onValueChange = { amountText = it },
-                label = { Text("Amount (₹)") },
-                placeholder = { Text("e.g. 1250.00") },
+                label = { Text("Amount") },
+                prefix = { Text("₹ ", fontWeight = FontWeight.SemiBold) },
+                placeholder = { Text("1,250.00") },
+                shape = RoundedCornerShape(12.dp),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -326,34 +331,45 @@ fun QuickEntrySheet(
                 value = merchant,
                 onValueChange = { merchant = it },
                 label = { Text("Merchant / Payee") },
+                placeholder = { Text("e.g., DMart, Swiggy, Salary") },
+                shape = RoundedCornerShape(12.dp),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = dateText,
-                    onValueChange = { dateText = it },
-                    label = { Text("Date (DD/MM/YYYY)") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = reference,
-                    onValueChange = { reference = it },
-                    label = { Text("UTR / Ref (Optional)") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
+            TextButton(onClick = { showAdvanced = !showAdvanced }) {
+                Text(if (showAdvanced) "Hide Date, Reference & Notes" else "Add Date, Reference & Notes (Optional)")
             }
 
-            OutlinedTextField(
-                value = description,
-                onValueChange = { description = it },
-                label = { Text("Notes (Optional)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (showAdvanced) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = dateText,
+                        onValueChange = { dateText = it },
+                        label = { Text("Date (DD/MM/YYYY)") },
+                        shape = RoundedCornerShape(12.dp),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = reference,
+                        onValueChange = { reference = it },
+                        label = { Text("UTR / Ref") },
+                        shape = RoundedCornerShape(12.dp),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Notes") },
+                    shape = RoundedCornerShape(12.dp),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             val displayedError = localError ?: errorMessage
             if (displayedError != null) {

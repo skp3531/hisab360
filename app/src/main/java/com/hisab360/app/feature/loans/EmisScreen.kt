@@ -42,15 +42,26 @@ import com.hisab360.app.core.database.LoanType
 import com.hisab360.app.core.database.entity.LoanEntity
 import com.hisab360.app.core.designsystem.EmptyStateView
 import com.hisab360.app.core.designsystem.HisabCard
-import com.hisab360.app.core.designsystem.IncomeGreen
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import com.hisab360.app.core.designsystem.HisabTheme
+import com.hisab360.app.core.designsystem.LoanCard
+import com.hisab360.app.core.designsystem.SummaryCard
 import com.hisab360.app.core.designsystem.SectionHeader
 import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.core.utilities.MoneyFormatter
 import com.hisab360.app.domain.accounting.LoanEmiCalculator
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun EmisScreen(
+    onBack: () -> Unit = {},
     viewModel: LoansViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -58,9 +69,35 @@ fun EmisScreen(
     var payTargetLoan by remember { mutableStateOf<LoanEntity?>(null) }
     var rateTargetLoan by remember { mutableStateOf<LoanEntity?>(null) }
 
+    val totalOutstanding = remember(state.loans) { state.loans.sumOf { it.outstandingPrincipalPaise } }
+    val totalMonthlyEmi = remember(state.loans) { state.loans.sumOf { it.emiAmountPaise } }
+    val nextDueText = remember(state.loans) {
+        val day = state.loans.minOfOrNull { it.dueDayOfMonth }
+        if (day != null) "Day $day" else "—"
+    }
+
+    Scaffold(
+        containerColor = HisabTheme.colors.background,
+        topBar = {
+            TopAppBar(
+                title = { Text("Loans & EMIs") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    TextButton(onClick = { showAddLoan = true }) { Text("+ Add Loan") }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = HisabTheme.colors.background)
+            )
+        }
+    ) { padding ->
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(padding),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (state.message != null) {
@@ -75,8 +112,24 @@ fun EmisScreen(
         }
 
         item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SummaryCard(
+                    title = "Total Outstanding",
+                    value = MoneyFormatter.formatCompactInr(totalOutstanding),
+                    modifier = Modifier.weight(1f)
+                )
+                SummaryCard(
+                    title = "Monthly EMI",
+                    value = MoneyFormatter.formatCompactInr(totalMonthlyEmi),
+                    supportingText = "Next due: $nextDueText",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item {
             SectionHeader(
-                title = "Loans & EMIs",
+                title = "Active Loans",
                 actionLabel = "+ Add Loan",
                 onActionClick = { showAddLoan = true }
             )
@@ -87,7 +140,7 @@ fun EmisScreen(
                 HisabCard {
                     EmptyStateView(
                         title = "No loans tracked",
-                        subtitle = "Add home, personal, vehicle, education or zero-interest consumer loans with auto-generated EMI schedules.",
+                        subtitle = "Add home, personal, vehicle, education or zero-interest loans with auto-generated EMI schedules.",
                         icon = Icons.Outlined.AccountBalance,
                         actionLabel = "Add Loan",
                         onAction = { showAddLoan = true }
@@ -100,49 +153,17 @@ fun EmisScreen(
                     ((loan.originalPrincipalPaise - loan.outstandingPrincipalPaise).toFloat() / loan.originalPrincipalPaise.toFloat()).coerceIn(0f, 1f)
                 } else 0f
 
-                HisabCard {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(loan.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "${loan.lenderName} • ${loan.loanType.name} • ${loan.interestRateBps / 100.0}% p.a.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    "EMI ${MoneyFormatter.formatInr(loan.emiAmountPaise, showPaise = false)}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    "Out: ${MoneyFormatter.formatInr(loan.outstandingPrincipalPaise, showPaise = false)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        LinearProgressIndicator(progress = { paidPct }, modifier = Modifier.fillMaxWidth(), color = IncomeGreen)
-
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { viewModel.selectLoanForSchedule(loan.id) }) {
-                                Text("Schedule")
-                            }
-                            Button(onClick = { payTargetLoan = loan }) {
-                                Text("Pay / Prepay")
-                            }
-                            TextButton(onClick = { rateTargetLoan = loan }) {
-                                Text("Rate")
-                            }
-                        }
-                    }
-                }
+                LoanCard(
+                    name = loan.name,
+                    lenderSubtitle = "${loan.lenderName} • ${loan.loanType.name} • ${loan.interestRateBps / 100.0}% p.a.",
+                    outstandingPaise = loan.outstandingPrincipalPaise,
+                    emiPaise = loan.emiAmountPaise,
+                    nextDueDateText = "Due day ${loan.dueDayOfMonth}",
+                    repaymentFraction = paidPct,
+                    onScheduleClick = { viewModel.selectLoanForSchedule(loan.id) },
+                    onPayClick = { payTargetLoan = loan },
+                    onRateClick = { rateTargetLoan = loan }
+                )
             }
         }
 
@@ -173,6 +194,7 @@ fun EmisScreen(
                 }
             }
         }
+    }
     }
 
     if (showAddLoan) {

@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -149,7 +150,23 @@ class SupabaseClient @Inject constructor(
             http.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 when {
-                    resp.code == 409 -> AppResult.Error("CONFLICT:$raw")
+                    resp.code == 409 -> {
+                        val errObj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
+                        val pgCode = errObj?.get("code")?.jsonPrimitive?.contentOrNull
+                        // PostgREST returns 409 for FK violations (23503) too; keep those retryable, never store error JSON as a conflict snapshot.
+                        if (pgCode == "23503" || raw.contains("Key is not present in table")) {
+                            AppResult.Error("Sync $table failed FK dependency (23503): $raw")
+                        } else {
+                            val serverRow = if (recordId != null) {
+                                (fetchRecordById(table, recordId) as? AppResult.Success)?.data
+                            } else null
+                            if (serverRow != null) {
+                                AppResult.Error("CONFLICT:$serverRow")
+                            } else {
+                                AppResult.Error("Sync $table conflict (409): $raw")
+                            }
+                        }
+                    }
                     resp.isSuccessful -> {
                         val arr = runCatching { json.parseToJsonElement(raw).jsonArray }.getOrNull()
                         AppResult.Success(arr?.firstOrNull()?.jsonObject)

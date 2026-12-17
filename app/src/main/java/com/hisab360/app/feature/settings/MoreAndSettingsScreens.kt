@@ -3,6 +3,8 @@ package com.hisab360.app.feature.settings
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -14,21 +16,34 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.CreditCard
+import androidx.compose.material.icons.outlined.EventRepeat
+import androidx.compose.material.icons.outlined.FactCheck
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.ManageAccounts
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Savings
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +54,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,11 +71,12 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hisab360.app.core.database.entity.SyncOperationEntity
-import com.hisab360.app.core.designsystem.ExpenseRed
+import com.hisab360.app.core.designsystem.AppHeader
+import com.hisab360.app.core.designsystem.ConfirmationDialog
 import com.hisab360.app.core.designsystem.HisabCard
-import com.hisab360.app.core.designsystem.IncomeGreen
+import com.hisab360.app.core.designsystem.HisabTheme
 import com.hisab360.app.core.designsystem.SectionHeader
-import com.hisab360.app.core.designsystem.WarningAmber
+import com.hisab360.app.core.designsystem.StatusBadge
 import com.hisab360.app.core.security.AppThemeMode
 import com.hisab360.app.core.sync.SyncRunStatus
 import com.hisab360.app.core.utilities.DateTimeUtils
@@ -74,21 +91,34 @@ import kotlinx.serialization.json.longOrNull
 @Composable
 fun MoreScreen(
     onOpenBudgets: () -> Unit,
+    onOpenLoans: () -> Unit,
+    onOpenAccounts: () -> Unit,
     onOpenReports: () -> Unit,
     onOpenImport: () -> Unit,
     onOpenCloudSync: () -> Unit,
     onOpenSecurity: () -> Unit,
     onOpenSmsSettings: () -> Unit,
+    onOpenActivity: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var showRemoveDemoConfirm by remember { mutableStateOf(false) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(HisabTheme.colors.background),
         contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item {
+            AppHeader(
+                title = "More",
+                subtitle = if (state.isSignedIn) state.userEmail else "Offline mode active"
+            )
+        }
+
         if (state.statusMessage != null) {
             item {
                 HisabCard {
@@ -100,107 +130,192 @@ fun MoreScreen(
             }
         }
 
-        item { SectionHeader(title = "Planning & Insights") }
-        item {
-            MoreMenuItem("Budgets & Category Caps", "Track monthly limits and alerts", Icons.Outlined.Savings, onOpenBudgets)
-        }
-        item {
-            MoreMenuItem("Reports & Exports", "Charts, PDF, CSV, and XLSX exports", Icons.Outlined.BarChart, onOpenReports)
-        }
-        item {
-            MoreMenuItem("Statement Import", "Import CSV, XLSX, or text PDFs via SAF", Icons.Outlined.UploadFile, onOpenImport)
-        }
-
-        item { SectionHeader(title = "Sync, Privacy & Controls") }
-        item {
-            MoreMenuItem("Cloud Backup & Sync", "Supabase Auth, RLS sync & conflict resolution", Icons.Outlined.CloudSync, onOpenCloudSync)
-        }
-        item {
-            MoreMenuItem("Security & App Lock", "PIN lock, Biometric unlock, Theme & Data", Icons.Outlined.Lock, onOpenSecurity)
-        }
-        item {
-            MoreMenuItem("SMS Transaction Detection", "Optional bank SMS parsing & review", Icons.Outlined.Sms, onOpenSmsSettings)
+        if (state.trialBalanceText.isNotBlank()) {
+            item {
+                HisabCard(containerColor = HisabTheme.colors.accentContainer) {
+                    Text(
+                        text = state.trialBalanceText,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = HisabTheme.colors.accent,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
         }
 
-        item { SectionHeader(title = "Ledger Integrity & Demo") }
+        // FINANCIAL TOOLS
+        item { GroupTitle("FINANCIAL TOOLS") }
         item {
             HisabCard {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Double-Entry Trial Balance", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    if (state.trialBalanceText.isNotBlank()) {
-                        Text(state.trialBalanceText, style = MaterialTheme.typography.bodySmall, color = IncomeGreen)
+                Column {
+                    MoreRow("Budgets", "Monthly limits & category caps", Icons.Outlined.Savings, onOpenBudgets)
+                    RowDivider()
+                    MoreRow("Loans & EMIs", "Schedules, EMIs & prepayments", Icons.Outlined.EventRepeat, onOpenLoans)
+                    RowDivider()
+                    MoreRow("Credit Cards", "Statements, utilization & EMIs", Icons.Outlined.CreditCard, onOpenAccounts)
+                    RowDivider()
+                    MoreRow("Reports & Exports", "Full analytics, PDF, CSV & XLSX", Icons.Outlined.BarChart, onOpenReports)
+                    RowDivider()
+                    MoreRow("Statement Import", "CSV, XLSX or text PDF bank statements", Icons.Outlined.UploadFile, onOpenImport)
+                }
+            }
+        }
+
+        // AUTOMATION
+        item { GroupTitle("AUTOMATION") }
+        item {
+            HisabCard {
+                Column {
+                    MoreRow("SMS Transaction Detection", "Optional on-device bank SMS alerts", Icons.Outlined.Sms, onOpenSmsSettings)
+                    RowDivider()
+                    MoreRow("Transaction Review", "Verify or edit detected entries", Icons.Outlined.FactCheck, onOpenActivity)
+                }
+            }
+        }
+
+        // DATA & SYNC
+        item { GroupTitle("DATA & SYNC") }
+        item {
+            HisabCard {
+                Column {
+                    MoreRow(
+                        title = "Cloud Backup & Sync",
+                        subtitle = if (state.conflicts.isNotEmpty()) "${state.conflicts.size} conflicts need review"
+                        else if (state.isSignedIn) "Signed in • ${state.pendingSyncCount} pending"
+                        else "Offline-first Room backup",
+                        icon = Icons.Outlined.CloudSync,
+                        onClick = onOpenCloudSync
+                    )
+                    RowDivider()
+                    MoreRow("Data Export", "Export full JSON backup of ledger", Icons.Outlined.FileDownload) {
+                        viewModel.exportAllBackupJson(context)
                     }
-                    OutlinedButton(onClick = viewModel::verifyTrialBalance) {
-                        Text("Verify Debits = Credits")
+                    RowDivider()
+                    MoreRow("Ledger Verification", "Verify double-entry Debits = Credits", Icons.Outlined.VerifiedUser) {
+                        viewModel.verifyTrialBalance()
                     }
                 }
             }
         }
+
+        // SETTINGS
+        item { GroupTitle("SETTINGS") }
         item {
             HisabCard {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column {
+                    MoreRow("Security & Privacy", "PIN lock, biometrics & data deletion", Icons.Outlined.Security, onOpenSecurity)
+                    RowDivider()
+                    MoreRow("Theme", "Current: ${state.themeMode.name}", Icons.Outlined.Palette, onOpenSecurity)
+                    RowDivider()
+                    MoreRow("App Lock", if (state.appLockEnabled) "PIN Lock enabled" else "Off", Icons.Outlined.Lock, onOpenSecurity)
+                    RowDivider()
+                    MoreRow("Account Settings", "Manage cloud session & device sync", Icons.Outlined.ManageAccounts, onOpenCloudSync)
+                }
+            }
+        }
+
+        // Demo Dataset card kept discreet at the bottom
+        item {
+            HisabCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Demo Dataset", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
                         "Try Hisab 360 with clearly labeled sample accounts and transactions.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = HisabTheme.colors.textSecondary
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = viewModel::loadDemoData, enabled = !state.isDemoLoaded) {
-                            Text("Load Demo Data")
-                        }
-                        OutlinedButton(onClick = { showRemoveDemoConfirm = true }, enabled = state.isDemoLoaded) {
-                            Text("Remove Demo")
-                        }
+                        Button(
+                            onClick = viewModel::loadDemoData,
+                            enabled = !state.isDemoLoaded,
+                            shape = RoundedCornerShape(12.dp)
+                        ) { Text("Load Demo Data") }
+                        OutlinedButton(
+                            onClick = { showRemoveDemoConfirm = true },
+                            enabled = state.isDemoLoaded,
+                            shape = RoundedCornerShape(12.dp)
+                        ) { Text("Remove Demo") }
                     }
                 }
             }
         }
+
         item {
-            HisabCard {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text("Hisab 360 v1.0.0", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text("Your Money. One Dashboard. • INR (₹) • DD/MM/YYYY • Offline-first", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+            Text(
+                text = "Hisab 360 v1.0.0 • Your Money. One Dashboard.",
+                style = MaterialTheme.typography.bodySmall,
+                color = HisabTheme.colors.textSecondary,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+            )
         }
     }
 
     if (showRemoveDemoConfirm) {
-        AlertDialog(
-            onDismissRequest = { showRemoveDemoConfirm = false },
-            title = { Text("Remove Demo Dataset?") },
-            text = { Text("This reverses demo transactions and removes demo accounts/UPI apps without affecting your real accounts.") },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.removeDemoData()
-                    showRemoveDemoConfirm = false
-                }) { Text("Remove Demo") }
+        ConfirmationDialog(
+            title = "Remove Demo Dataset?",
+            message = "This reverses demo transactions and removes demo accounts and UPI apps without affecting your real accounts.",
+            confirmLabel = "Remove Demo",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.removeDemoData()
+                showRemoveDemoConfirm = false
             },
-            dismissButton = { TextButton(onClick = { showRemoveDemoConfirm = false }) { Text("Cancel") } }
+            onDismiss = { showRemoveDemoConfirm = false }
         )
     }
 }
 
 @Composable
-private fun MoreMenuItem(
+private fun GroupTitle(label: String) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        color = HisabTheme.colors.textSecondary,
+        modifier = Modifier.padding(horizontal = 4.dp)
+    )
+}
+
+@Composable
+private fun RowDivider() {
+    HorizontalDivider(
+        thickness = 1.dp,
+        color = HisabTheme.colors.border.copy(alpha = 0.6f),
+        modifier = Modifier.padding(start = 52.dp)
+    )
+}
+
+@Composable
+private fun MoreRow(
     title: String,
     subtitle: String,
     icon: ImageVector,
     onClick: () -> Unit
 ) {
-    HisabCard(onClick = onClick) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = HisabTheme.colors.accent,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = HisabTheme.colors.textPrimary)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = HisabTheme.colors.textSecondary)
         }
+        Icon(
+            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            contentDescription = null,
+            tint = HisabTheme.colors.textSecondary,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
@@ -213,21 +328,53 @@ fun CloudSyncScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var email by remember { mutableStateOf(state.userEmail) }
     var password by remember { mutableStateOf("") }
+    var pendingKeepLocal by remember { mutableStateOf<SyncOperationEntity?>(null) }
+    var pendingAcceptServer by remember { mutableStateOf<SyncOperationEntity?>(null) }
+
+    val statusLabel: String
+    val statusBg: androidx.compose.ui.graphics.Color
+    val statusFg: androidx.compose.ui.graphics.Color
+    when {
+        !state.isSupabaseConfigured || !state.isSignedIn -> {
+            statusLabel = "Offline"
+            statusBg = HisabTheme.colors.surfaceMuted
+            statusFg = HisabTheme.colors.textSecondary
+        }
+        state.conflicts.isNotEmpty() || state.syncStatus is SyncRunStatus.Error -> {
+            statusLabel = "Attention Required"
+            statusBg = HisabTheme.colors.warningBg
+            statusFg = HisabTheme.colors.warning
+        }
+        state.syncStatus is SyncRunStatus.Syncing -> {
+            statusLabel = "Syncing"
+            statusBg = HisabTheme.colors.accentContainer
+            statusFg = HisabTheme.colors.accent
+        }
+        else -> {
+            statusLabel = "Synced"
+            statusBg = HisabTheme.colors.incomeBg
+            statusFg = HisabTheme.colors.income
+        }
+    }
 
     Scaffold(
+        containerColor = HisabTheme.colors.background,
         topBar = {
             TopAppBar(
                 title = { Text("Cloud Backup & Sync") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = HisabTheme.colors.background)
             )
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (state.statusMessage != null) {
                 item {
@@ -240,16 +387,30 @@ fun CloudSyncScreen(
                 }
             }
 
+            if (state.conflicts.isNotEmpty()) {
+                item {
+                    HisabCard(containerColor = HisabTheme.colors.warningBg) {
+                        Text(
+                            text = "${state.conflicts.size} sync conflicts require manual review before overwriting ledger records.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = HisabTheme.colors.warning,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            }
+
             if (!state.isSupabaseConfigured) {
                 item {
                     HisabCard {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Cloud Sync Disabled (Offline Mode)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = WarningAmber)
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StatusBadge(statusLabel, statusBg, statusFg)
+                            Text("Offline Storage Active", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Supabase URL & anon key are not configured in supabase.properties. " +
-                                    "All financial data remains safely stored in your local Room database. " +
-                                    "To enable multi-device sync, create supabase.properties with SUPABASE_URL and SUPABASE_ANON_KEY and run the SQL migrations in supabase/migrations/.",
-                                style = MaterialTheme.typography.bodySmall
+                                "Supabase credentials are not configured in supabase.properties. Financial data remains safely stored in your local Room database.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HisabTheme.colors.textSecondary
                             )
                         }
                     }
@@ -257,13 +418,14 @@ fun CloudSyncScreen(
             } else if (!state.isSignedIn) {
                 item {
                     HisabCard {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Sign in to Supabase Cloud", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            StatusBadge(statusLabel, statusBg, statusFg)
+                            Text("Sign in to Supabase Cloud", style = MaterialTheme.typography.titleMedium)
+                            OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, shape = RoundedCornerShape(12.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password") }, shape = RoundedCornerShape(12.dp), visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { viewModel.signIn(email, password) }) { Text("Sign In") }
-                                OutlinedButton(onClick = { viewModel.signUp(email, password) }) { Text("Register") }
+                                Button(onClick = { viewModel.signIn(email, password) }, shape = RoundedCornerShape(12.dp)) { Text("Sign In") }
+                                OutlinedButton(onClick = { viewModel.signUp(email, password) }, shape = RoundedCornerShape(12.dp)) { Text("Register") }
                                 TextButton(onClick = { viewModel.resetPassword(email) }) { Text("Reset") }
                             }
                         }
@@ -272,26 +434,38 @@ fun CloudSyncScreen(
             } else {
                 item {
                     HisabCard {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Signed in: ${state.userEmail}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text("Pending queued ops: ${state.pendingSyncCount}", style = MaterialTheme.typography.bodySmall)
-                            if (state.lastSyncTimestamp > 0L) {
-                                Text("Last sync: ${DateTimeUtils.formatDateTime(state.lastSyncTimestamp)}", style = MaterialTheme.typography.bodySmall)
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(state.userEmail, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                StatusBadge(statusLabel, statusBg, statusFg)
                             }
+                            Text(
+                                "Last Successful Sync: ${if (state.lastSyncTimestamp > 0L) DateTimeUtils.formatDateTime(state.lastSyncTimestamp) else "Never"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HisabTheme.colors.textSecondary
+                            )
+                            Text(
+                                "Pending Changes: ${state.pendingSyncCount} • Conflicts Requiring Review: ${state.conflicts.size}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HisabTheme.colors.textSecondary
+                            )
                             when (val st = state.syncStatus) {
-                                is SyncRunStatus.Syncing ->
-                                    Text("Syncing with Supabase...", style = MaterialTheme.typography.bodySmall)
                                 is SyncRunStatus.Completed ->
-                                    Text("Pushed ${st.pushedCount} records, conflicts ${st.conflictCount}", style = MaterialTheme.typography.bodySmall, color = IncomeGreen)
+                                    Text("Last run: Pushed ${st.pushedCount} records, conflicts ${st.conflictCount}", style = MaterialTheme.typography.bodySmall, color = HisabTheme.colors.income)
                                 is SyncRunStatus.Error ->
-                                    Text(st.message, style = MaterialTheme.typography.bodySmall, color = ExpenseRed)
+                                    Text(st.message, style = MaterialTheme.typography.bodySmall, color = HisabTheme.colors.expense)
                                 is SyncRunStatus.Disabled ->
-                                    Text(st.reason, style = MaterialTheme.typography.bodySmall, color = WarningAmber)
-                                SyncRunStatus.Idle -> Unit
+                                    Text(st.reason, style = MaterialTheme.typography.bodySmall, color = HisabTheme.colors.warning)
+                                else -> Unit
                             }
+                            Spacer(Modifier.height(4.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = viewModel::syncNow) { Text("Sync Now") }
-                                OutlinedButton(onClick = viewModel::signOut) { Text("Sign Out") }
+                                Button(onClick = viewModel::syncNow, shape = RoundedCornerShape(12.dp)) { Text("Sync Now") }
+                                OutlinedButton(onClick = viewModel::signOut, shape = RoundedCornerShape(12.dp)) { Text("Sign Out") }
                             }
                         }
                     }
@@ -299,17 +473,44 @@ fun CloudSyncScreen(
             }
 
             if (state.conflicts.isNotEmpty()) {
-                item { SectionHeader(title = "Sync Conflicts Requiring Review (${state.conflicts.size})") }
+                item { SectionHeader(title = "Conflicts Requiring Review (${state.conflicts.size})") }
                 items(state.conflicts, key = { it.id }) { conflict ->
                     ConflictReviewCard(
                         conflict = conflict,
                         accountNames = state.accountNames,
-                        onKeepLocal = { viewModel.resolveConflictKeepLocal(conflict) },
-                        onAcceptServer = { viewModel.resolveConflictAcceptServer(conflict) }
+                        onKeepLocal = { pendingKeepLocal = conflict },
+                        onAcceptServer = { pendingAcceptServer = conflict }
                     )
                 }
             }
         }
+    }
+
+    pendingKeepLocal?.let { op ->
+        ConfirmationDialog(
+            title = "Keep Local Version?",
+            message = "This will archive the remote snapshot to your audit log and overwrite the cloud copy of ${op.entityType} (${op.entityId.take(8)}) with your local record.",
+            confirmLabel = "Keep Local",
+            onConfirm = {
+                viewModel.resolveConflictKeepLocal(op)
+                pendingKeepLocal = null
+            },
+            onDismiss = { pendingKeepLocal = null }
+        )
+    }
+
+    pendingAcceptServer?.let { op ->
+        ConfirmationDialog(
+            title = "Accept Server Version?",
+            message = "This will back up your local edit to audit_events and replace it with the server snapshot.",
+            confirmLabel = "Accept Server",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.resolveConflictAcceptServer(op)
+                pendingAcceptServer = null
+            },
+            onDismiss = { pendingAcceptServer = null }
+        )
     }
 }
 
@@ -327,17 +528,21 @@ fun SecuritySettingsScreen(
     var showDeleteAllConfirm by remember { mutableStateOf(false) }
 
     Scaffold(
+        containerColor = HisabTheme.colors.background,
         topBar = {
             TopAppBar(
                 title = { Text("Security & Preferences") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") } }
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = HisabTheme.colors.background)
             )
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (state.statusMessage != null) {
                 item {
@@ -352,14 +557,15 @@ fun SecuritySettingsScreen(
 
             item {
                 HisabCard {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Theme", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Theme", style = MaterialTheme.typography.titleMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             AppThemeMode.entries.forEach { mode ->
                                 FilterChip(
                                     selected = state.themeMode == mode,
                                     onClick = { viewModel.setThemeMode(mode) },
-                                    label = { Text(mode.name) }
+                                    label = { Text(mode.name) },
+                                    shape = RoundedCornerShape(12.dp)
                                 )
                             }
                         }
@@ -369,19 +575,21 @@ fun SecuritySettingsScreen(
 
             item {
                 HisabCard {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("App Lock & Biometrics", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("App Lock & Biometrics", style = MaterialTheme.typography.titleMedium)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("PIN Lock (${if (state.appLockEnabled) "Enabled" else "Off"})")
+                            Text("PIN Lock (${if (state.appLockEnabled) "Enabled" else "Off"})", style = MaterialTheme.typography.bodyMedium)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { showSetPin = true }) { Text(if (state.appLockEnabled) "Change PIN" else "Set PIN") }
+                                Button(onClick = { showSetPin = true }, shape = RoundedCornerShape(12.dp)) {
+                                    Text(if (state.appLockEnabled) "Change PIN" else "Set PIN")
+                                }
                                 if (state.appLockEnabled) {
                                     TextButton(onClick = viewModel::disablePin) { Text("Disable") }
                                 }
                             }
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Biometric Unlock")
+                            Text("Biometric Unlock", style = MaterialTheme.typography.bodyMedium)
                             Switch(checked = state.biometricEnabled, onCheckedChange = viewModel::setBiometricEnabled, enabled = state.appLockEnabled)
                         }
                     }
@@ -390,24 +598,25 @@ fun SecuritySettingsScreen(
 
             item {
                 HisabCard {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Data Control & Deletion", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Data Control & Deletion", style = MaterialTheme.typography.titleMedium)
                         Text(
                             "Export backups before deleting. Local deletion keeps cloud backups intact; cloud deletion leaves local device data intact.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = HisabTheme.colors.textSecondary
                         )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedButton(onClick = { viewModel.exportAllBackupJson(context) }) { Text("Export Summary") }
-                            OutlinedButton(onClick = { showDeleteLocalConfirm = true }) { Text("Delete Local Data", color = WarningAmber) }
+                            OutlinedButton(onClick = { viewModel.exportAllBackupJson(context) }, shape = RoundedCornerShape(12.dp)) { Text("Export Summary") }
+                            OutlinedButton(onClick = { showDeleteLocalConfirm = true }, shape = RoundedCornerShape(12.dp)) { Text("Delete Local Data", color = HisabTheme.colors.warning) }
                             OutlinedButton(
                                 onClick = { showDeleteCloudConfirm = true },
-                                enabled = state.isSupabaseConfigured && state.isSignedIn
-                            ) { Text("Delete Cloud Data", color = WarningAmber) }
-                            OutlinedButton(onClick = { showDeleteAllConfirm = true }) { Text("Delete All Data", color = ExpenseRed) }
+                                enabled = state.isSupabaseConfigured && state.isSignedIn,
+                                shape = RoundedCornerShape(12.dp)
+                            ) { Text("Delete Cloud Data", color = HisabTheme.colors.warning) }
+                            OutlinedButton(onClick = { showDeleteAllConfirm = true }, shape = RoundedCornerShape(12.dp)) { Text("Delete All Data", color = HisabTheme.colors.expense) }
                         }
                     }
                 }
@@ -425,63 +634,64 @@ fun SecuritySettingsScreen(
                     value = pinInput,
                     onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) pinInput = it },
                     label = { Text("PIN") },
+                    shape = RoundedCornerShape(12.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    viewModel.configurePin(pinInput)
-                    showSetPin = false
-                }) { Text("Save PIN") }
+                Button(
+                    onClick = {
+                        viewModel.configurePin(pinInput)
+                        showSetPin = false
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("Save PIN") }
             },
             dismissButton = { TextButton(onClick = { showSetPin = false }) { Text("Cancel") } }
         )
     }
 
     if (showDeleteLocalConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteLocalConfirm = false },
-            title = { Text("Delete Local Data?") },
-            text = { Text("This deletes all accounts, transactions, loans, cards, and budgets stored on this device. Cloud records on Supabase will remain untouched.") },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.wipeAllLocalData()
-                    showDeleteLocalConfirm = false
-                }) { Text("Delete Local") }
+        ConfirmationDialog(
+            title = "Delete Local Data?",
+            message = "This deletes all accounts, transactions, loans, cards, and budgets stored on this device. Cloud records on Supabase remain untouched.",
+            confirmLabel = "Delete Local",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.wipeAllLocalData()
+                showDeleteLocalConfirm = false
             },
-            dismissButton = { TextButton(onClick = { showDeleteLocalConfirm = false }) { Text("Cancel") } }
+            onDismiss = { showDeleteLocalConfirm = false }
         )
     }
 
     if (showDeleteCloudConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteCloudConfirm = false },
-            title = { Text("Delete Cloud Data?") },
-            text = { Text("This permanently deletes your synced financial records from Supabase cloud storage while keeping local data on this phone.") },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.deleteCloudData()
-                    showDeleteCloudConfirm = false
-                }) { Text("Delete Cloud") }
+        ConfirmationDialog(
+            title = "Delete Cloud Data?",
+            message = "This permanently deletes your synced financial records from Supabase cloud storage while keeping local data on this phone.",
+            confirmLabel = "Delete Cloud",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.deleteCloudData()
+                showDeleteCloudConfirm = false
             },
-            dismissButton = { TextButton(onClick = { showDeleteCloudConfirm = false }) { Text("Cancel") } }
+            onDismiss = { showDeleteCloudConfirm = false }
         )
     }
 
     if (showDeleteAllConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteAllConfirm = false },
-            title = { Text("Delete All Local & Cloud Data?") },
-            text = { Text("This permanently deletes ALL financial records both on this device and in Supabase cloud storage. This cannot be undone.") },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.deleteAllLocalAndCloudData()
-                    showDeleteAllConfirm = false
-                }) { Text("Delete Everything") }
+        ConfirmationDialog(
+            title = "Delete All Local & Cloud Data?",
+            message = "This permanently deletes ALL financial records both on this device and in Supabase cloud storage. This cannot be undone.",
+            confirmLabel = "Delete Everything",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.deleteAllLocalAndCloudData()
+                showDeleteAllConfirm = false
             },
-            dismissButton = { TextButton(onClick = { showDeleteAllConfirm = false }) { Text("Cancel") } }
+            onDismiss = { showDeleteAllConfirm = false }
         )
     }
 }
@@ -493,8 +703,11 @@ private fun ConflictReviewCard(
     onKeepLocal: () -> Unit,
     onAcceptServer: () -> Unit
 ) {
+    var showDiffs by remember { mutableStateOf(false) }
     val localObj = remember(conflict.payloadJson) { parseJsonObj(conflict.payloadJson) }
-    val serverObj = remember(conflict.serverSnapshotJson) { parseJsonObj(conflict.serverSnapshotJson) }
+    val rawServerObj = remember(conflict.serverSnapshotJson) { parseJsonObj(conflict.serverSnapshotJson) }
+    val isServerErrorPayload = rawServerObj != null && !rawServerObj.containsKey("id") && rawServerObj.containsKey("code")
+    val serverObj = if (isServerErrorPayload) null else rawServerObj
 
     val description = localObj.str("description", "merchant", "name", "title", "category_name", "categoryName")
         ?: serverObj.str("description", "merchant", "name", "title", "category_name", "categoryName")
@@ -508,7 +721,7 @@ private fun ConflictReviewCard(
     val localUpdatedAt = localObj.long("updated_at", "updatedAt") ?: conflict.updatedAt
     val serverUpdatedAt = serverObj.long("updated_at", "updatedAt")
 
-    val ignoredDiffKeys = setOf("updated_at", "updatedAt", "created_at", "createdAt")
+    val ignoredDiffKeys = setOf("updated_at", "updatedAt", "created_at", "createdAt", "code", "details", "hint", "message")
     val diffs = remember(localObj, serverObj) {
         if (localObj == null || serverObj == null) emptyList()
         else {
@@ -522,51 +735,116 @@ private fun ConflictReviewCard(
     }
 
     HisabCard {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 "${conflict.entityType} • $description",
                 style = MaterialTheme.typography.titleSmall,
-                color = ExpenseRed,
+                color = HisabTheme.colors.expense,
                 fontWeight = FontWeight.SemiBold
             )
             if (amountPaise != null || accountLabel != null || txnDate != null) {
                 val summaryParts = buildList {
                     amountPaise?.let { add(MoneyFormatter.formatInr(it)) }
-                    accountLabel?.let { add("Acc: $it") }
-                    txnDate?.let { add("Date: ${DateTimeUtils.formatDateTime(it)}") }
+                    accountLabel?.let { add(it) }
+                    txnDate?.let { add(DateTimeUtils.formatDate(it)) }
                 }
                 Text(summaryParts.joinToString(" • "), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
             }
             Text(
-                "Local modified: ${DateTimeUtils.formatDateTime(localUpdatedAt)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                "Server modified: ${serverUpdatedAt?.let { DateTimeUtils.formatDateTime(it) } ?: "Unavailable"}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                "Local: ${DateTimeUtils.formatDateTime(localUpdatedAt)} • Server: ${serverUpdatedAt?.let { DateTimeUtils.formatDateTime(it) } ?: "Unavailable"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = HisabTheme.colors.textSecondary
             )
             if (!conflict.lastError.isNullOrBlank()) {
-                Text(conflict.lastError, style = MaterialTheme.typography.bodySmall, color = WarningAmber)
+                Text(conflict.lastError, style = MaterialTheme.typography.bodySmall, color = HisabTheme.colors.warning)
             }
             if (diffs.isNotEmpty()) {
-                Text("Changed fields:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                diffs.take(5).forEach { (key, lv, sv) ->
-                    Text(
-                        "$key: Local=\"$lv\" vs Server=\"$sv\"",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                TextButton(onClick = { showDiffs = !showDiffs }) {
+                    Text(if (showDiffs) "Hide Differences" else "View Differences (${diffs.size})")
                 }
-                if (diffs.size > 5) {
-                    Text("+ ${diffs.size - 5} more differences", style = MaterialTheme.typography.labelSmall)
+                if (showDiffs) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        diffs.forEach { (key, lv, sv) ->
+                            Text(
+                                "$key: Local=\"$lv\" vs Server=\"$sv\"",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HisabTheme.colors.textSecondary
+                            )
+                        }
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(2.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onKeepLocal) { Text("Keep Local") }
-                OutlinedButton(onClick = onAcceptServer) { Text("Accept Server") }
+                Button(onClick = onKeepLocal, shape = RoundedCornerShape(12.dp)) { Text("Keep Local") }
+                OutlinedButton(onClick = onAcceptServer, shape = RoundedCornerShape(12.dp)) { Text("Accept Server") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SmsSettingsScreen(
+    onBack: () -> Unit,
+    viewModel: SettingsViewModel = hiltViewModel()
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val smsPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants.values.all { it }
+        if (granted) viewModel.setSmsConsent(true)
+    }
+
+    Scaffold(
+        containerColor = HisabTheme.colors.background,
+        topBar = {
+            TopAppBar(
+                title = { Text("SMS Transaction Detection") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = HisabTheme.colors.background)
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            HisabCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Privacy & Explicit Consent", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Hisab 360 works 100% offline without SMS permissions. If you opt in, only bank transaction alerts (debits, credits, UPI, card spends, EMIs) are parsed on-device. OTPs, verification codes, and personal messages are strictly ignored and never stored.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = HisabTheme.colors.textSecondary
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Enable Bank SMS Detection", style = MaterialTheme.typography.bodyMedium)
+                        Switch(
+                            checked = state.smsConsentGranted,
+                            onCheckedChange = { enabled ->
+                                if (enabled && !state.hasSmsPermission) {
+                                    smsPermLauncher.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS))
+                                } else {
+                                    viewModel.setSmsConsent(enabled)
+                                }
+                            }
+                        )
+                    }
+                    Button(
+                        onClick = viewModel::scanRecentSmsNow,
+                        enabled = state.smsConsentGranted && state.hasSmsPermission,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Scan Last 30 Days Bank SMS")
+                    }
+                    if (state.statusMessage != null) {
+                        Text(state.statusMessage.orEmpty(), style = MaterialTheme.typography.bodySmall, color = HisabTheme.colors.income)
+                    }
+                }
             }
         }
     }
@@ -591,65 +869,4 @@ private fun JsonObject?.long(vararg keys: String): Long? {
         if (v != null) return v
     }
     return null
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SmsSettingsScreen(
-    onBack: () -> Unit,
-    viewModel: SettingsViewModel = hiltViewModel()
-) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val smsPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        val granted = grants.values.all { it }
-        if (granted) viewModel.setSmsConsent(true)
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("SMS Transaction Detection") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") } }
-            )
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            HisabCard {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Privacy & Explicit Consent", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Hisab 360 works 100% offline without SMS permissions. If you opt in, only bank transaction alerts (debits, credits, UPI, card spends, EMIs) are parsed on-device. OTPs, verification codes, and personal messages are strictly ignored and never stored.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Enable Bank SMS Detection")
-                        Switch(
-                            checked = state.smsConsentGranted,
-                            onCheckedChange = { enabled ->
-                                if (enabled && !state.hasSmsPermission) {
-                                    smsPermLauncher.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS))
-                                } else {
-                                    viewModel.setSmsConsent(enabled)
-                                }
-                            }
-                        )
-                    }
-                    Button(
-                        onClick = viewModel::scanRecentSmsNow,
-                        enabled = state.smsConsentGranted && state.hasSmsPermission
-                    ) {
-                        Text("Scan Last 30 Days Bank SMS")
-                    }
-                    if (state.statusMessage != null) {
-                        Text(state.statusMessage.orEmpty(), style = MaterialTheme.typography.bodySmall, color = IncomeGreen)
-                    }
-                }
-            }
-        }
-    }
 }
