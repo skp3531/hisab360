@@ -35,6 +35,13 @@ class SecurityPreferences @Inject constructor(
     private val _autoLockMinutes = MutableStateFlow(prefs.getInt(KEY_AUTO_LOCK_MIN, 1))
     val autoLockMinutes: StateFlow<Int> = _autoLockMinutes.asStateFlow()
 
+    private val _hasSupabaseSession = MutableStateFlow(hasSavedSupabaseSession())
+    val hasSupabaseSession: StateFlow<Boolean> = _hasSupabaseSession.asStateFlow()
+
+    private fun hasSavedSupabaseSession(): Boolean =
+        !prefs.getString(KEY_SB_ACCESS_TOKEN, "").isNullOrBlank() &&
+            !prefs.getString(KEY_SB_USER_ID, "").isNullOrBlank()
+
     private fun createSecurePrefs(context: Context): SharedPreferences {
         return try {
             val masterKey = MasterKey.Builder(context)
@@ -140,6 +147,7 @@ class SecurityPreferences @Inject constructor(
             .putString(KEY_USER_EMAIL, email)
             .putLong(KEY_SB_EXPIRES_AT, expiresAtEpochSec)
             .apply()
+        _hasSupabaseSession.value = accessToken.isNotBlank() && userId.isNotBlank()
     }
 
     fun getSupabaseAccessToken(): String {
@@ -163,6 +171,7 @@ class SecurityPreferences @Inject constructor(
             .remove(KEY_SB_USER_ID)
             .remove(KEY_SB_EXPIRES_AT)
             .apply()
+        _hasSupabaseSession.value = false
     }
 
     fun getLastSyncTimestamp(): Long = prefs.getLong(KEY_LAST_SYNC_TS, 0L)
@@ -192,6 +201,7 @@ class SecurityPreferences @Inject constructor(
         _isBiometricEnabled.value = false
         _smsConsentGranted.value = false
         _autoLockMinutes.value = 1
+        _hasSupabaseSession.value = false
     }
 
     companion object {

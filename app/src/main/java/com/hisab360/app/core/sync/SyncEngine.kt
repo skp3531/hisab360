@@ -1,9 +1,29 @@
 package com.hisab360.app.core.sync
 
 import android.util.Log
+import com.hisab360.app.core.database.AccountStatus
+import com.hisab360.app.core.database.AccountType
+import com.hisab360.app.core.database.CaptureSource
+import com.hisab360.app.core.database.CardStatus
+import com.hisab360.app.core.database.CategoryKind
 import com.hisab360.app.core.database.HisabDatabase
+import com.hisab360.app.core.database.InterestRateType
+import com.hisab360.app.core.database.LoanStatus
+import com.hisab360.app.core.database.LoanType
+import com.hisab360.app.core.database.PaymentMethod
 import com.hisab360.app.core.database.SyncState
+import com.hisab360.app.core.database.TransactionType
+import com.hisab360.app.core.database.UpiProviderType
+import com.hisab360.app.core.database.VerificationStatus
+import com.hisab360.app.core.database.entity.AccountEntity
+import com.hisab360.app.core.database.entity.AccountPaymentAppEntity
+import com.hisab360.app.core.database.entity.BudgetEntity
+import com.hisab360.app.core.database.entity.CategoryEntity
+import com.hisab360.app.core.database.entity.CreditCardEntity
+import com.hisab360.app.core.database.entity.LoanEntity
+import com.hisab360.app.core.database.entity.PaymentAppEntity
 import com.hisab360.app.core.database.entity.SyncOperationEntity
+import com.hisab360.app.core.database.entity.TransactionEntity
 import com.hisab360.app.core.network.NetworkMonitor
 import com.hisab360.app.core.network.SupabaseClient
 import com.hisab360.app.core.security.SecurityPreferences
@@ -17,8 +37,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -187,6 +212,10 @@ class SyncEngine @Inject constructor(
         collect(pushUnsyncedJournalEntries(authUserId))
         collect(pushJournalLines(authUserId))
 
+        // 5. Pull remote updates from Supabase (supports fresh install & multi-device sync)
+        val since = prefs.getLastSyncTimestamp()
+        pullFromSupabase(authUserId, since)
+
         if (firstError != null) {
             val errStatus = SyncRunStatus.Error("Synced $pushed records, error: $firstError")
             _status.value = errStatus
@@ -197,6 +226,222 @@ class SyncEngine @Inject constructor(
         val completed = SyncRunStatus.Completed(pushed, conflicts)
         _status.value = completed
         return completed
+    }
+
+    private suspend fun pullFromSupabase(userId: String, sinceMillis: Long) {
+        (supabase.fetchUpdatedSince("accounts", sinceMillis) as? AppResult.Success)?.data?.forEach { elem ->
+            val o = elem.jsonObject
+            val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            val existing = db.accountDao().getById(id)
+            if (existing != null && existing.syncState == SyncState.PENDING) return@forEach
+            db.accountDao().upsert(
+                AccountEntity(
+                    id = id,
+                    userId = userId,
+                    name = o["name"]?.jsonPrimitive?.contentOrNull ?: "Account",
+                    bankName = o["bank_name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    type = runCatching { AccountType.valueOf(o["type"]?.jsonPrimitive?.contentOrNull ?: "SAVINGS") }.getOrDefault(AccountType.SAVINGS),
+                    maskedNumber = o["masked_number"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    openingBalancePaise = o["opening_balance_paise"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    openingDateEpochMillis = o["opening_date_epoch_millis"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    currentBalancePaise = o["current_balance_paise"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    reconciledBalancePaise = o["reconciled_balance_paise"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    lastReconciledAt = o["last_reconciled_at"]?.jsonPrimitive?.longOrNull,
+                    currency = o["currency"]?.jsonPrimitive?.contentOrNull ?: "INR",
+                    status = runCatching { AccountStatus.valueOf(o["status"]?.jsonPrimitive?.contentOrNull ?: "ACTIVE") }.getOrDefault(AccountStatus.ACTIVE),
+                    includeInTotalBalance = o["include_in_total_balance"]?.jsonPrimitive?.booleanOrNull ?: true,
+                    timezone = o["timezone"]?.jsonPrimitive?.contentOrNull ?: "Asia/Kolkata",
+                    createdAt = o["created_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    updatedAt = o["updated_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    deletedAt = o["deleted_at"]?.jsonPrimitive?.longOrNull,
+                    syncState = SyncState.SYNCED,
+                    version = o["version"]?.jsonPrimitive?.longOrNull ?: 1L
+                )
+            )
+        }
+
+        (supabase.fetchUpdatedSince("payment_apps", sinceMillis) as? AppResult.Success)?.data?.forEach { elem ->
+            val o = elem.jsonObject
+            val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            db.paymentAppDao().upsertApp(
+                PaymentAppEntity(
+                    id = id,
+                    userId = userId,
+                    provider = runCatching { UpiProviderType.valueOf(o["provider"]?.jsonPrimitive?.contentOrNull ?: "OTHER") }.getOrDefault(UpiProviderType.OTHER),
+                    displayName = o["display_name"]?.jsonPrimitive?.contentOrNull ?: "UPI",
+                    upiHandle = o["upi_handle"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    isActive = o["is_active"]?.jsonPrimitive?.booleanOrNull ?: true,
+                    createdAt = o["created_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    updatedAt = o["updated_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    deletedAt = o["deleted_at"]?.jsonPrimitive?.longOrNull,
+                    syncState = SyncState.SYNCED,
+                    version = o["version"]?.jsonPrimitive?.longOrNull ?: 1L
+                )
+            )
+        }
+
+        (supabase.fetchUpdatedSince("account_payment_apps", sinceMillis) as? AppResult.Success)?.data?.forEach { elem ->
+            val o = elem.jsonObject
+            val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            val accId = o["account_id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            val appId = o["payment_app_id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            runCatching {
+                db.paymentAppDao().upsertLink(
+                    AccountPaymentAppEntity(
+                        id = id,
+                        userId = userId,
+                        accountId = accId,
+                        paymentAppId = appId,
+                        isDefaultForApp = o["is_default_for_app"]?.jsonPrimitive?.booleanOrNull ?: false,
+                        createdAt = o["created_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        updatedAt = o["updated_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        deletedAt = o["deleted_at"]?.jsonPrimitive?.longOrNull,
+                        syncState = SyncState.SYNCED
+                    )
+                )
+            }
+        }
+
+        (supabase.fetchUpdatedSince("categories", sinceMillis) as? AppResult.Success)?.data?.forEach { elem ->
+            val o = elem.jsonObject
+            val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            runCatching {
+                db.categoryDao().upsert(
+                    CategoryEntity(
+                        id = id,
+                        userId = userId,
+                        name = o["name"]?.jsonPrimitive?.contentOrNull ?: return@forEach,
+                        kind = runCatching { CategoryKind.valueOf(o["kind"]?.jsonPrimitive?.contentOrNull ?: "EXPENSE") }.getOrDefault(CategoryKind.EXPENSE),
+                        iconKey = o["icon_key"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        colorHex = o["color_hex"]?.jsonPrimitive?.longOrNull ?: 0xFF64748BL,
+                        isDefault = o["is_default"]?.jsonPrimitive?.booleanOrNull ?: false,
+                        createdAt = o["created_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        updatedAt = o["updated_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        deletedAt = o["deleted_at"]?.jsonPrimitive?.longOrNull,
+                        syncState = SyncState.SYNCED,
+                        version = o["version"]?.jsonPrimitive?.longOrNull ?: 1L
+                    )
+                )
+            }
+        }
+
+        (supabase.fetchUpdatedSince("credit_cards", sinceMillis) as? AppResult.Success)?.data?.forEach { elem ->
+            val o = elem.jsonObject
+            val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            val existing = db.creditCardDao().getCardById(id)
+            if (existing != null && existing.syncState == SyncState.PENDING) return@forEach
+            db.creditCardDao().upsertCard(
+                CreditCardEntity(
+                    id = id,
+                    userId = userId,
+                    bankName = o["bank_name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    nickname = o["nickname"]?.jsonPrimitive?.contentOrNull ?: "Card",
+                    maskedNumber = o["masked_number"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    creditLimitPaise = o["credit_limit_paise"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    outstandingPaise = o["outstanding_paise"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    unbilledPaise = o["unbilled_paise"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    billingCycleDay = o["billing_cycle_day"]?.jsonPrimitive?.intOrNull ?: 20,
+                    dueDayOfMonth = o["due_day_of_month"]?.jsonPrimitive?.intOrNull ?: 5,
+                    status = runCatching { CardStatus.valueOf(o["status"]?.jsonPrimitive?.contentOrNull ?: "ACTIVE") }.getOrDefault(CardStatus.ACTIVE),
+                    createdAt = o["created_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    updatedAt = o["updated_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    deletedAt = o["deleted_at"]?.jsonPrimitive?.longOrNull,
+                    syncState = SyncState.SYNCED,
+                    version = o["version"]?.jsonPrimitive?.longOrNull ?: 1L
+                )
+            )
+        }
+
+        (supabase.fetchUpdatedSince("loans", sinceMillis) as? AppResult.Success)?.data?.forEach { elem ->
+            val o = elem.jsonObject
+            val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            val existing = db.loanDao().getLoanById(id)
+            if (existing != null && existing.syncState == SyncState.PENDING) return@forEach
+            db.loanDao().upsertLoan(
+                LoanEntity(
+                    id = id,
+                    userId = userId,
+                    name = o["name"]?.jsonPrimitive?.contentOrNull ?: "Loan",
+                    lenderName = o["lender_name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    referenceNumber = o["reference_number"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    loanType = runCatching { LoanType.valueOf(o["loan_type"]?.jsonPrimitive?.contentOrNull ?: "OTHER") }.getOrDefault(LoanType.OTHER),
+                    linkedBankAccountId = o["linked_bank_account_id"]?.jsonPrimitive?.contentOrNull,
+                    originalPrincipalPaise = o["original_principal_paise"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    outstandingPrincipalPaise = o["outstanding_principal_paise"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    interestRateBps = o["interest_rate_bps"]?.jsonPrimitive?.intOrNull ?: 0,
+                    rateType = runCatching { InterestRateType.valueOf(o["rate_type"]?.jsonPrimitive?.contentOrNull ?: "REDUCING_BALANCE") }.getOrDefault(InterestRateType.REDUCING_BALANCE),
+                    startDateEpochMillis = o["start_date_epoch_millis"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    tenureMonths = o["tenure_months"]?.jsonPrimitive?.intOrNull ?: 12,
+                    emiAmountPaise = o["emi_amount_paise"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    dueDayOfMonth = o["due_day_of_month"]?.jsonPrimitive?.intOrNull ?: 5,
+                    status = runCatching { LoanStatus.valueOf(o["status"]?.jsonPrimitive?.contentOrNull ?: "ACTIVE") }.getOrDefault(LoanStatus.ACTIVE),
+                    processingFeePaise = o["processing_fee_paise"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    createdAt = o["created_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    updatedAt = o["updated_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    deletedAt = o["deleted_at"]?.jsonPrimitive?.longOrNull,
+                    syncState = SyncState.SYNCED,
+                    version = o["version"]?.jsonPrimitive?.longOrNull ?: 1L
+                )
+            )
+        }
+
+        (supabase.fetchUpdatedSince("budgets", sinceMillis) as? AppResult.Success)?.data?.forEach { elem ->
+            val o = elem.jsonObject
+            val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            val ym = o["year_month"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            db.budgetDao().upsertBudget(
+                BudgetEntity(
+                    id = id,
+                    userId = userId,
+                    yearMonth = ym,
+                    overallLimitPaise = o["overall_limit_paise"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    alertThresholdPercent = o["alert_threshold_percent"]?.jsonPrimitive?.intOrNull ?: 80,
+                    isRecurring = o["is_recurring"]?.jsonPrimitive?.booleanOrNull ?: true,
+                    createdAt = o["created_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    updatedAt = o["updated_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    deletedAt = o["deleted_at"]?.jsonPrimitive?.longOrNull,
+                    syncState = SyncState.SYNCED,
+                    version = o["version"]?.jsonPrimitive?.longOrNull ?: 1L
+                )
+            )
+        }
+
+        (supabase.fetchUpdatedSince("transactions", sinceMillis) as? AppResult.Success)?.data?.forEach { elem ->
+            val o = elem.jsonObject
+            val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            val existing = db.transactionDao().getById(id)
+            if (existing != null && existing.syncState == SyncState.PENDING) return@forEach
+            db.transactionDao().upsert(
+                TransactionEntity(
+                    id = id,
+                    userId = userId,
+                    sourceAccountId = o["source_account_id"]?.jsonPrimitive?.contentOrNull,
+                    destinationAccountId = o["destination_account_id"]?.jsonPrimitive?.contentOrNull,
+                    creditCardId = o["credit_card_id"]?.jsonPrimitive?.contentOrNull,
+                    loanId = o["loan_id"]?.jsonPrimitive?.contentOrNull,
+                    amountPaise = o["amount_paise"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    type = runCatching { TransactionType.valueOf(o["type"]?.jsonPrimitive?.contentOrNull ?: "EXPENSE") }.getOrDefault(TransactionType.EXPENSE),
+                    categoryId = o["category_id"]?.jsonPrimitive?.contentOrNull,
+                    categoryName = o["category_name"]?.jsonPrimitive?.contentOrNull ?: "Other",
+                    merchant = o["merchant"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    description = o["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    effectiveAt = o["effective_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    effectiveTimezone = o["effective_timezone"]?.jsonPrimitive?.contentOrNull ?: "Asia/Kolkata",
+                    paymentMethod = runCatching { PaymentMethod.valueOf(o["payment_method"]?.jsonPrimitive?.contentOrNull ?: "BANK_TRANSFER") }.getOrDefault(PaymentMethod.BANK_TRANSFER),
+                    upiAppId = o["upi_app_id"]?.jsonPrimitive?.contentOrNull,
+                    referenceNumber = o["reference_number"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    captureSource = runCatching { CaptureSource.valueOf(o["capture_source"]?.jsonPrimitive?.contentOrNull ?: "MANUAL") }.getOrDefault(CaptureSource.MANUAL),
+                    verificationStatus = runCatching { VerificationStatus.valueOf(o["verification_status"]?.jsonPrimitive?.contentOrNull ?: "VERIFIED") }.getOrDefault(VerificationStatus.VERIFIED),
+                    reversedTransactionId = o["reversed_transaction_id"]?.jsonPrimitive?.contentOrNull,
+                    isRecurringInstance = o["is_recurring_instance"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    createdAt = o["created_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    updatedAt = o["updated_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    deletedAt = o["deleted_at"]?.jsonPrimitive?.longOrNull,
+                    syncState = SyncState.SYNCED,
+                    version = o["version"]?.jsonPrimitive?.longOrNull ?: 1L
+                )
+            )
+        }
     }
 
     private suspend fun markLocalSynced(entityType: String, entityId: String) {

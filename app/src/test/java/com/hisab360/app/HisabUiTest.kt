@@ -8,6 +8,8 @@ import androidx.compose.ui.test.performScrollTo
 import com.hisab360.app.core.designsystem.Hisab360Theme
 import com.hisab360.app.data.repository.DashboardSummary
 import com.hisab360.app.feature.authentication.AppLockScreen
+import com.hisab360.app.feature.authentication.CloudAuthUiState
+import com.hisab360.app.feature.authentication.CloudLoginContent
 import com.hisab360.app.feature.dashboard.DashboardScreen
 import com.hisab360.app.feature.dashboard.DashboardUiState
 import org.junit.Assert.assertTrue
@@ -81,5 +83,29 @@ class HisabUiTest {
         composeRule.onNodeWithText("4").performScrollTo().performClick()
         composeRule.onNodeWithText("Unlock").performScrollTo().performClick()
         assertTrue(unlocked)
+    }
+
+    @Test
+    fun cloudLoginScreenRendersSignInAndSignUpControls() {
+        var submitted = false
+        composeRule.setContent {
+            Hisab360Theme {
+                CloudLoginContent(
+                    state = CloudAuthUiState(email = "user@example.com"),
+                    onModeChange = {},
+                    onEmailChange = {},
+                    onPasswordChange = {},
+                    onForgotPassword = {},
+                    onSubmit = { submitted = true },
+                    onContinueOffline = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Hisab 360").assertIsDisplayed()
+        composeRule.onNodeWithText("Sign In").assertIsDisplayed()
+        composeRule.onNodeWithText("Create Account").assertIsDisplayed()
+        composeRule.onNodeWithText("Sign In & Sync").performScrollTo().performClick()
+        assertTrue(submitted)
     }
 }

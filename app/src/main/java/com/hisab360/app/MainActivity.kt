@@ -22,6 +22,7 @@ import com.hisab360.app.core.sync.SyncEngine
 import com.hisab360.app.core.utilities.AppResult
 import com.hisab360.app.data.repository.LedgerRepository
 import com.hisab360.app.feature.authentication.AppLockScreen
+import com.hisab360.app.feature.authentication.CloudLoginScreen
 import com.hisab360.app.feature.dashboard.HisabMainScaffold
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -43,11 +44,24 @@ class MainActivity : FragmentActivity() {
             val themeMode by prefs.themeMode.collectAsStateWithLifecycle()
             val lockEnabled by prefs.isAppLockEnabled.collectAsStateWithLifecycle()
             val biometricEnabled by prefs.isBiometricEnabled.collectAsStateWithLifecycle()
+            val hasCloudSession by prefs.hasSupabaseSession.collectAsStateWithLifecycle()
 
             var isUnlocked by rememberSaveable { mutableStateOf(!prefs.isAppLockEnabled.value) }
+            var continuedOffline by rememberSaveable { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
                 ledgerRepository.ensureBootstrapped()
+            }
+
+            LaunchedEffect(hasCloudSession) {
+                if (hasCloudSession) {
+                    val uid = prefs.getSupabaseUserId()
+                    val email = prefs.getUserEmail()
+                    if (uid.isNotBlank()) {
+                        ledgerRepository.attachAuthenticatedUser(uid, email)
+                    }
+                    syncEngine.syncNow()
+                }
             }
 
             LaunchedEffect(lockEnabled) {
@@ -61,21 +75,30 @@ class MainActivity : FragmentActivity() {
             }
 
             Hisab360Theme(darkTheme = darkTheme) {
-                if (lockEnabled && !isUnlocked) {
-                    AppLockScreen(
-                        biometricAvailable = biometricEnabled && BiometricHelper.isBiometricAvailable(this),
-                        onVerifyPin = { pin -> prefs.verifyPin(pin) },
-                        onBiometricClick = { onError ->
-                            BiometricHelper.authenticate(
-                                activity = this,
-                                onSuccess = { isUnlocked = true },
-                                onError = onError
-                            )
-                        },
-                        onUnlocked = { isUnlocked = true }
-                    )
-                } else {
-                    HisabMainScaffold()
+                when {
+                    lockEnabled && !isUnlocked -> {
+                        AppLockScreen(
+                            biometricAvailable = biometricEnabled && BiometricHelper.isBiometricAvailable(this),
+                            onVerifyPin = { pin -> prefs.verifyPin(pin) },
+                            onBiometricClick = { onError ->
+                                BiometricHelper.authenticate(
+                                    activity = this,
+                                    onSuccess = { isUnlocked = true },
+                                    onError = onError
+                                )
+                            },
+                            onUnlocked = { isUnlocked = true }
+                        )
+                    }
+                    supabaseClient.isConfigured() && !hasCloudSession && !continuedOffline -> {
+                        CloudLoginScreen(
+                            onAuthenticated = { continuedOffline = false },
+                            onContinueOffline = { continuedOffline = true }
+                        )
+                    }
+                    else -> {
+                        HisabMainScaffold()
+                    }
                 }
             }
         }
