@@ -80,7 +80,7 @@ class SettingsViewModel @Inject constructor(
             smsConsentGranted = values[3] as Boolean,
             hasSmsPermission = smsInboxScanner.hasSmsPermission(),
             isSupabaseConfigured = supabase.isConfigured(),
-            isSignedIn = values[9] as Boolean,
+            isSignedIn = (values[9] as Boolean) || supabase.hasActiveSession(),
             userEmail = prefs.getUserEmail(),
             lastSyncTimestamp = prefs.getLastSyncTimestamp(),
             pendingSyncCount = values[4] as Int,

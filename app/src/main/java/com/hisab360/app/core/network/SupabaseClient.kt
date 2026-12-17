@@ -184,6 +184,44 @@ class SupabaseClient @Inject constructor(
         prefs.clearSupabaseSession()
     }
 
+    suspend fun handleAuthDeepLink(fragmentOrQuery: String): AppResult<SupabaseSession> =
+        withContext(Dispatchers.IO) {
+            if (!isConfigured()) return@withContext AppResult.Error("Supabase not configured")
+            val params = fragmentOrQuery.trimStart('#', '?')
+                .split('&')
+                .mapNotNull { part ->
+                    val idx = part.indexOf('=')
+                    if (idx > 0) part.substring(0, idx) to java.net.URLDecoder.decode(part.substring(idx + 1), "UTF-8")
+                    else null
+                }.toMap()
+            val accessToken = params["access_token"].orEmpty()
+            val refreshToken = params["refresh_token"].orEmpty()
+            val expiresIn = params["expires_in"]?.toLongOrNull() ?: 3600L
+            if (accessToken.isBlank()) {
+                return@withContext AppResult.Error(params["error_description"] ?: "No access token in callback")
+            }
+
+            val req = Request.Builder()
+                .url("${baseUrl()}/auth/v1/user")
+                .addHeader("apikey", anonKey())
+                .addHeader("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+            runCatching {
+                http.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) return@use AppResult.Error("Verify user failed (${resp.code})")
+                    val userObj = json.parseToJsonElement(raw).jsonObject
+                    val userId = userObj["id"]?.jsonPrimitive?.content.orEmpty()
+                    val email = userObj["email"]?.jsonPrimitive?.content.orEmpty()
+                    val expiresAt = System.currentTimeMillis() / 1000L + expiresIn
+                    if (userId.isBlank()) return@use AppResult.Error("Missing user id")
+                    prefs.saveSupabaseSession(accessToken, refreshToken, userId, email, expiresAt)
+                    AppResult.Success(SupabaseSession(accessToken, refreshToken, userId, email, expiresAt))
+                }
+            }.getOrElse { AppResult.Error(it.message ?: "Callback error", it) }
+        }
+
     private fun executeAuthRequest(url: String, jsonBody: String): AppResult<SupabaseSession> {
         val req = Request.Builder()
             .url(url)

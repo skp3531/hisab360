@@ -1,5 +1,6 @@
 package com.hisab360.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -11,14 +12,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.hisab360.app.core.designsystem.Hisab360Theme
+import com.hisab360.app.core.network.SupabaseClient
 import com.hisab360.app.core.security.AppThemeMode
 import com.hisab360.app.core.security.BiometricHelper
 import com.hisab360.app.core.security.SecurityPreferences
+import com.hisab360.app.core.sync.SyncEngine
+import com.hisab360.app.core.utilities.AppResult
 import com.hisab360.app.data.repository.LedgerRepository
 import com.hisab360.app.feature.authentication.AppLockScreen
 import com.hisab360.app.feature.dashboard.HisabMainScaffold
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -26,10 +32,13 @@ class MainActivity : FragmentActivity() {
 
     @Inject lateinit var prefs: SecurityPreferences
     @Inject lateinit var ledgerRepository: LedgerRepository
+    @Inject lateinit var supabaseClient: SupabaseClient
+    @Inject lateinit var syncEngine: SyncEngine
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        processAuthCallbackIntent(intent)
         setContent {
             val themeMode by prefs.themeMode.collectAsStateWithLifecycle()
             val lockEnabled by prefs.isAppLockEnabled.collectAsStateWithLifecycle()
@@ -68,6 +77,24 @@ class MainActivity : FragmentActivity() {
                 } else {
                     HisabMainScaffold()
                 }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        processAuthCallbackIntent(intent)
+    }
+
+    private fun processAuthCallbackIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme != "hisab360" || data.host != "auth") return
+        val fragmentOrQuery = data.encodedFragment ?: data.encodedQuery ?: return
+        lifecycleScope.launch {
+            val res = supabaseClient.handleAuthDeepLink(fragmentOrQuery)
+            if (res is AppResult.Success) {
+                ledgerRepository.attachAuthenticatedUser(res.data.userId, res.data.email)
+                syncEngine.syncNow()
             }
         }
     }
