@@ -5,6 +5,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hisab360.app.core.database.entity.SyncOperationEntity
 import com.hisab360.app.core.designsystem.ExpenseRed
 import com.hisab360.app.core.designsystem.HisabCard
 import com.hisab360.app.core.designsystem.IncomeGreen
@@ -60,6 +63,13 @@ import com.hisab360.app.core.designsystem.WarningAmber
 import com.hisab360.app.core.security.AppThemeMode
 import com.hisab360.app.core.sync.SyncRunStatus
 import com.hisab360.app.core.utilities.DateTimeUtils
+import com.hisab360.app.core.utilities.MoneyFormatter
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 @Composable
 fun MoreScreen(
@@ -72,10 +82,11 @@ fun MoreScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var showRemoveDemoConfirm by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (state.statusMessage != null) {
@@ -138,7 +149,7 @@ fun MoreScreen(
                         Button(onClick = viewModel::loadDemoData, enabled = !state.isDemoLoaded) {
                             Text("Load Demo Data")
                         }
-                        OutlinedButton(onClick = viewModel::removeDemoData, enabled = state.isDemoLoaded) {
+                        OutlinedButton(onClick = { showRemoveDemoConfirm = true }, enabled = state.isDemoLoaded) {
                             Text("Remove Demo")
                         }
                     }
@@ -153,6 +164,21 @@ fun MoreScreen(
                 }
             }
         }
+    }
+
+    if (showRemoveDemoConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRemoveDemoConfirm = false },
+            title = { Text("Remove Demo Dataset?") },
+            text = { Text("This reverses demo transactions and removes demo accounts/UPI apps without affecting your real accounts.") },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.removeDemoData()
+                    showRemoveDemoConfirm = false
+                }) { Text("Remove Demo") }
+            },
+            dismissButton = { TextButton(onClick = { showRemoveDemoConfirm = false }) { Text("Cancel") } }
+        )
     }
 }
 
@@ -275,23 +301,19 @@ fun CloudSyncScreen(
             if (state.conflicts.isNotEmpty()) {
                 item { SectionHeader(title = "Sync Conflicts Requiring Review (${state.conflicts.size})") }
                 items(state.conflicts, key = { it.id }) { conflict ->
-                    HisabCard {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("${conflict.entityType} • ${conflict.entityId.take(8)}", style = MaterialTheme.typography.titleSmall, color = ExpenseRed)
-                            Text(conflict.lastError ?: "Server version diverged from local edit", style = MaterialTheme.typography.bodySmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { viewModel.resolveConflictKeepLocal(conflict) }) { Text("Keep Local") }
-                                OutlinedButton(onClick = { viewModel.resolveConflictAcceptServer(conflict) }) { Text("Accept Server") }
-                            }
-                        }
-                    }
+                    ConflictReviewCard(
+                        conflict = conflict,
+                        accountNames = state.accountNames,
+                        onKeepLocal = { viewModel.resolveConflictKeepLocal(conflict) },
+                        onAcceptServer = { viewModel.resolveConflictAcceptServer(conflict) }
+                    )
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SecuritySettingsScreen(
     onBack: () -> Unit,
@@ -300,7 +322,9 @@ fun SecuritySettingsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showSetPin by remember { mutableStateOf(false) }
-    var showWipeConfirm by remember { mutableStateOf(false) }
+    var showDeleteLocalConfirm by remember { mutableStateOf(false) }
+    var showDeleteCloudConfirm by remember { mutableStateOf(false) }
+    var showDeleteAllConfirm by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -367,10 +391,23 @@ fun SecuritySettingsScreen(
             item {
                 HisabCard {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Data Control", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Data Control & Deletion", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Export backups before deleting. Local deletion keeps cloud backups intact; cloud deletion leaves local device data intact.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             OutlinedButton(onClick = { viewModel.exportAllBackupJson(context) }) { Text("Export Summary") }
-                            OutlinedButton(onClick = { showWipeConfirm = true }) { Text("Delete All Data", color = ExpenseRed) }
+                            OutlinedButton(onClick = { showDeleteLocalConfirm = true }) { Text("Delete Local Data", color = WarningAmber) }
+                            OutlinedButton(
+                                onClick = { showDeleteCloudConfirm = true },
+                                enabled = state.isSupabaseConfigured && state.isSignedIn
+                            ) { Text("Delete Cloud Data", color = WarningAmber) }
+                            OutlinedButton(onClick = { showDeleteAllConfirm = true }) { Text("Delete All Data", color = ExpenseRed) }
                         }
                     }
                 }
@@ -403,20 +440,157 @@ fun SecuritySettingsScreen(
         )
     }
 
-    if (showWipeConfirm) {
+    if (showDeleteLocalConfirm) {
         AlertDialog(
-            onDismissRequest = { showWipeConfirm = false },
-            title = { Text("Delete All Local Data?") },
-            text = { Text("This permanently deletes all local accounts, transactions, loans, cards, and budgets on this device.") },
+            onDismissRequest = { showDeleteLocalConfirm = false },
+            title = { Text("Delete Local Data?") },
+            text = { Text("This deletes all accounts, transactions, loans, cards, and budgets stored on this device. Cloud records on Supabase will remain untouched.") },
             confirmButton = {
                 Button(onClick = {
                     viewModel.wipeAllLocalData()
-                    showWipeConfirm = false
-                }) { Text("Delete Everything") }
+                    showDeleteLocalConfirm = false
+                }) { Text("Delete Local") }
             },
-            dismissButton = { TextButton(onClick = { showWipeConfirm = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showDeleteLocalConfirm = false }) { Text("Cancel") } }
         )
     }
+
+    if (showDeleteCloudConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteCloudConfirm = false },
+            title = { Text("Delete Cloud Data?") },
+            text = { Text("This permanently deletes your synced financial records from Supabase cloud storage while keeping local data on this phone.") },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.deleteCloudData()
+                    showDeleteCloudConfirm = false
+                }) { Text("Delete Cloud") }
+            },
+            dismissButton = { TextButton(onClick = { showDeleteCloudConfirm = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showDeleteAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAllConfirm = false },
+            title = { Text("Delete All Local & Cloud Data?") },
+            text = { Text("This permanently deletes ALL financial records both on this device and in Supabase cloud storage. This cannot be undone.") },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.deleteAllLocalAndCloudData()
+                    showDeleteAllConfirm = false
+                }) { Text("Delete Everything") }
+            },
+            dismissButton = { TextButton(onClick = { showDeleteAllConfirm = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun ConflictReviewCard(
+    conflict: SyncOperationEntity,
+    accountNames: Map<String, String>,
+    onKeepLocal: () -> Unit,
+    onAcceptServer: () -> Unit
+) {
+    val localObj = remember(conflict.payloadJson) { parseJsonObj(conflict.payloadJson) }
+    val serverObj = remember(conflict.serverSnapshotJson) { parseJsonObj(conflict.serverSnapshotJson) }
+
+    val description = localObj.str("description", "merchant", "name", "title", "category_name", "categoryName")
+        ?: serverObj.str("description", "merchant", "name", "title", "category_name", "categoryName")
+        ?: conflict.entityId.take(12)
+    val amountPaise = localObj.long("amount_paise", "amountPaise", "current_balance_paise", "currentBalancePaise", "outstanding_paise")
+        ?: serverObj.long("amount_paise", "amountPaise", "current_balance_paise", "currentBalancePaise", "outstanding_paise")
+    val accId = localObj.str("source_account_id", "sourceAccountId", "account_id", "accountId", "destination_account_id")
+        ?: serverObj.str("source_account_id", "sourceAccountId", "account_id", "accountId", "destination_account_id")
+    val accountLabel = accId?.let { accountNames[it] ?: it.take(8) }
+    val txnDate = localObj.long("effective_at", "effectiveAt") ?: serverObj.long("effective_at", "effectiveAt")
+    val localUpdatedAt = localObj.long("updated_at", "updatedAt") ?: conflict.updatedAt
+    val serverUpdatedAt = serverObj.long("updated_at", "updatedAt")
+
+    val ignoredDiffKeys = setOf("updated_at", "updatedAt", "created_at", "createdAt")
+    val diffs = remember(localObj, serverObj) {
+        if (localObj == null || serverObj == null) emptyList()
+        else {
+            val keys = (localObj.keys + serverObj.keys).filterNot { it in ignoredDiffKeys }.sorted()
+            keys.mapNotNull { k ->
+                val lv = localObj[k]?.jsonPrimitive?.contentOrNull ?: localObj[k]?.toString()
+                val sv = serverObj[k]?.jsonPrimitive?.contentOrNull ?: serverObj[k]?.toString()
+                if (lv != sv) Triple(k, lv ?: "null", sv ?: "null") else null
+            }
+        }
+    }
+
+    HisabCard {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                "${conflict.entityType} • $description",
+                style = MaterialTheme.typography.titleSmall,
+                color = ExpenseRed,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (amountPaise != null || accountLabel != null || txnDate != null) {
+                val summaryParts = buildList {
+                    amountPaise?.let { add(MoneyFormatter.formatInr(it)) }
+                    accountLabel?.let { add("Acc: $it") }
+                    txnDate?.let { add("Date: ${DateTimeUtils.formatDateTime(it)}") }
+                }
+                Text(summaryParts.joinToString(" • "), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+            }
+            Text(
+                "Local modified: ${DateTimeUtils.formatDateTime(localUpdatedAt)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                "Server modified: ${serverUpdatedAt?.let { DateTimeUtils.formatDateTime(it) } ?: "Unavailable"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (!conflict.lastError.isNullOrBlank()) {
+                Text(conflict.lastError, style = MaterialTheme.typography.bodySmall, color = WarningAmber)
+            }
+            if (diffs.isNotEmpty()) {
+                Text("Changed fields:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                diffs.take(5).forEach { (key, lv, sv) ->
+                    Text(
+                        "$key: Local=\"$lv\" vs Server=\"$sv\"",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (diffs.size > 5) {
+                    Text("+ ${diffs.size - 5} more differences", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onKeepLocal) { Text("Keep Local") }
+                OutlinedButton(onClick = onAcceptServer) { Text("Accept Server") }
+            }
+        }
+    }
+}
+
+private fun parseJsonObj(raw: String?): JsonObject? =
+    if (raw.isNullOrBlank()) null else runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
+
+private fun JsonObject?.str(vararg keys: String): String? {
+    if (this == null) return null
+    for (k in keys) {
+        val v = this[k]?.jsonPrimitive?.contentOrNull
+        if (!v.isNullOrBlank()) return v
+    }
+    return null
+}
+
+private fun JsonObject?.long(vararg keys: String): Long? {
+    if (this == null) return null
+    for (k in keys) {
+        val v = this[k]?.jsonPrimitive?.longOrNull
+        if (v != null) return v
+    }
+    return null
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

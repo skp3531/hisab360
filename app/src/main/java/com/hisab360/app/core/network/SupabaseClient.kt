@@ -115,7 +115,8 @@ class SupabaseClient @Inject constructor(
     suspend fun upsertRecord(
         table: String,
         payloadJson: String,
-        expectedBaseVersion: Long? = null
+        expectedBaseVersion: Long? = null,
+        onConflictColumns: String = "id"
     ): AppResult<JsonObject?> = withContext(Dispatchers.IO) {
         val token = ensureValidToken() ?: return@withContext AppResult.Error("Not signed in")
         // If updating an existing versioned record, check server version first to prevent silent LWW overwrites
@@ -136,7 +137,7 @@ class SupabaseClient @Inject constructor(
         }
 
         val req = Request.Builder()
-            .url("${baseUrl()}/rest/v1/$table?on_conflict=id")
+            .url("${baseUrl()}/rest/v1/$table?on_conflict=$onConflictColumns")
             .addHeader("apikey", anonKey())
             .addHeader("Authorization", "Bearer $token")
             .addHeader("Content-Type", "application/json")
@@ -157,6 +158,32 @@ class SupabaseClient @Inject constructor(
                 }
             }
         }.getOrElse { AppResult.Error(it.message ?: "Network sync error", it) }
+    }
+
+    suspend fun deleteUserCloudData(userId: String): AppResult<Unit> = withContext(Dispatchers.IO) {
+        val token = ensureValidToken() ?: return@withContext AppResult.Error("Not signed in")
+        // Delete child tables before parent tables under RLS (auth.uid() = user_id)
+        val tablesInOrder = listOf(
+            "audit_events", "sync_operations", "import_rows", "import_batches",
+            "reminders", "recurring_transactions", "budget_categories", "budgets",
+            "card_emi_installments", "card_emi_plans", "card_payments", "card_transactions",
+            "card_statements", "credit_cards", "loan_payments", "loan_installments", "loans",
+            "journal_lines", "journal_entries", "ledger_accounts", "transaction_sources",
+            "transactions", "account_payment_apps", "payment_apps", "categories", "accounts", "devices"
+        )
+        for (tbl in tablesInOrder) {
+            val req = Request.Builder()
+                .url("${baseUrl()}/rest/v1/$tbl?user_id=eq.$userId")
+                .addHeader("apikey", anonKey())
+                .addHeader("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            val ok = runCatching {
+                http.newCall(req).execute().use { resp -> resp.isSuccessful || resp.code == 404 }
+            }.getOrDefault(false)
+            if (!ok) return@withContext AppResult.Error("Failed deleting cloud data from $tbl")
+        }
+        AppResult.Success(Unit)
     }
 
     suspend fun fetchUpdatedSince(table: String, sinceEpochMillis: Long): AppResult<JsonArray> =

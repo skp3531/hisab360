@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Upsert
 import com.hisab360.app.core.database.entity.CardEmiInstallmentEntity
 import com.hisab360.app.core.database.entity.CardEmiPlanEntity
 import com.hisab360.app.core.database.entity.CardPaymentEntity
@@ -18,16 +19,16 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface LoanDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertLoan(loan: LoanEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertInstallments(installments: List<LoanInstallmentEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertInstallment(installment: LoanInstallmentEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertPayment(payment: LoanPaymentEntity)
 
     @Query("SELECT * FROM loans WHERE userId = :userId AND deletedAt IS NULL ORDER BY status ASC, name ASC")
@@ -63,22 +64,22 @@ interface LoanDao {
 
 @Dao
 interface CreditCardDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertCard(card: CreditCardEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertStatement(statement: CardStatementEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertCardTransaction(cardTxn: CardTransactionEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertCardPayment(payment: CardPaymentEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertCardEmiPlan(plan: CardEmiPlanEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertCardEmiInstallments(installments: List<CardEmiInstallmentEntity>)
 
     @Query("SELECT * FROM credit_cards WHERE userId = :userId AND deletedAt IS NULL ORDER BY status ASC, nickname ASC")

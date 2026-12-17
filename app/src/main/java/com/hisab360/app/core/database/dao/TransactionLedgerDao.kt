@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Upsert
 import com.hisab360.app.core.database.VerificationStatus
 import com.hisab360.app.core.database.entity.AuditEventEntity
 import com.hisab360.app.core.database.entity.JournalEntryEntity
@@ -16,7 +17,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TransactionDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(transaction: TransactionEntity)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)

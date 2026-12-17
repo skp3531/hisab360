@@ -91,7 +91,10 @@ class ReportsRepository @Inject constructor(
             val budgetOverview = flows[5] as MonthlyBudgetOverview?
 
             val (startMs, endMs) = DateTimeUtils.monthBounds(yearMonth)
-            val activeTxns = txns.filter { it.verificationStatus != VerificationStatus.REVERSED }
+            val activeTxns = txns.filter {
+                it.verificationStatus != VerificationStatus.REVERSED &&
+                    it.reversedTransactionId == null
+            }
 
             val monthTxns = activeTxns.filter { txn ->
                 txn.effectiveAt in startMs..endMs &&

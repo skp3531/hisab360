@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import com.hisab360.app.core.database.entity.BudgetCategoryEntity
 import com.hisab360.app.core.database.entity.BudgetEntity
 import com.hisab360.app.core.database.entity.ImportBatchEntity
@@ -15,10 +16,10 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface BudgetDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertBudget(budget: BudgetEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertBudgetCategory(category: BudgetCategoryEntity)
 
     @Query("SELECT * FROM budgets WHERE userId = :userId AND yearMonth = :yearMonth AND deletedAt IS NULL LIMIT 1")
@@ -72,10 +73,10 @@ interface ReminderDao {
 
 @Dao
 interface ImportDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertBatch(batch: ImportBatchEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertRows(rows: List<ImportRowEntity>)
 
     @Query("SELECT * FROM import_batches WHERE userId = :userId AND deletedAt IS NULL ORDER BY createdAt DESC")

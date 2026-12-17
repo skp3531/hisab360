@@ -138,7 +138,7 @@ fun ReportsScreen(
                                 Text(MoneyFormatter.formatInr(snap.expensePaise), color = ExpenseRed, fontWeight = FontWeight.Bold)
                             }
                             Column(horizontalAlignment = Alignment.End) {
-                                Text("Savings (${snap.savingsRatePercent}%)", style = MaterialTheme.typography.labelSmall)
+                                Text("Surplus (${snap.savingsRatePercent}%)", style = MaterialTheme.typography.labelSmall)
                                 Text(MoneyFormatter.formatInr(snap.netSavingsPaise), fontWeight = FontWeight.Bold)
                             }
                         }
@@ -157,11 +157,27 @@ fun ReportsScreen(
                 val maxVal = max(1L, snap.sixMonthCashFlow.maxOfOrNull { max(it.incomePaise, it.expensePaise) } ?: 1L)
                 HisabCard {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("6-Month Cash Flow", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("6-Month Cash Flow", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(modifier = Modifier.width(10.dp).height(10.dp).background(IncomeGreen, RoundedCornerShape(2.dp)))
+                                    Text("Income", style = MaterialTheme.typography.labelSmall)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(modifier = Modifier.width(10.dp).height(10.dp).background(ExpenseRed, RoundedCornerShape(2.dp)))
+                                    Text("Expense", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(130.dp),
+                                .height(148.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.Bottom
                         ) {
@@ -169,6 +185,12 @@ fun ReportsScreen(
                                 val incFrac = (pt.incomePaise.toFloat() / maxVal.toFloat()).coerceIn(0.05f, 1f)
                                 val expFrac = (pt.expensePaise.toFloat() / maxVal.toFloat()).coerceIn(0.05f, 1f)
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        MoneyFormatter.formatCompactInr(pt.netSavingsPaise),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (pt.netSavingsPaise >= 0L) IncomeGreen else ExpenseRed
+                                    )
+                                    Spacer(Modifier.height(4.dp))
                                     Row(
                                         modifier = Modifier.height(95.dp),
                                         verticalAlignment = Alignment.Bottom,

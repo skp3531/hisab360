@@ -68,7 +68,7 @@ fun DashboardScreen(
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (!state.isOnline) {
@@ -98,7 +98,10 @@ fun DashboardScreen(
             }
 
             if (state.accounts.isNotEmpty()) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(end = 16.dp)
+                ) {
                     item {
                         FilterChip(
                             selected = state.selectedAccountId == null,
@@ -161,14 +164,53 @@ fun DashboardScreen(
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("Savings", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
+                            Text("Monthly Surplus", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
                             Text(
-                                text = MoneyFormatter.formatInr(state.summary.monthlySavingsPaise, showPaise = false),
+                                text = MoneyFormatter.formatInr(state.summary.monthlySurplusPaise, showPaise = false),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Net Worth / Assets / Liabilities Card
+        item {
+            HisabCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text("Total Assets", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            MoneyFormatter.formatCompactInr(state.summary.totalAssetsPaise),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = IncomeGreen
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Total Liabilities", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            MoneyFormatter.formatCompactInr(state.summary.totalLiabilitiesPaise),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ExpenseRed
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("Net Worth", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            MoneyFormatter.formatCompactInr(state.summary.netWorthPaise),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -343,15 +385,20 @@ fun TransactionRowCard(
     txn: TransactionEntity,
     onClick: () -> Unit
 ) {
-    val isIncomeLike = txn.type == TransactionType.INCOME ||
-        txn.type == TransactionType.REFUND ||
-        txn.type == TransactionType.LOAN_DISBURSEMENT
-    val isNeutral = txn.type == TransactionType.TRANSFER ||
+    val isReversal = txn.reversedTransactionId != null
+    val isReversed = txn.verificationStatus == VerificationStatus.REVERSED
+    val isIncomeLike = !isReversal && (
+        txn.type == TransactionType.INCOME ||
+            txn.type == TransactionType.REFUND ||
+            txn.type == TransactionType.LOAN_DISBURSEMENT
+        )
+    val isNeutral = isReversal ||
+        txn.type == TransactionType.TRANSFER ||
         txn.type == TransactionType.CREDIT_CARD_PAYMENT ||
         txn.type == TransactionType.BALANCE_ADJUSTMENT
 
     val amountColor = when {
-        txn.verificationStatus == VerificationStatus.REVERSED -> MaterialTheme.colorScheme.onSurfaceVariant
+        isReversed || isReversal -> MaterialTheme.colorScheme.onSurfaceVariant
         isIncomeLike -> IncomeGreen
         isNeutral -> MaterialTheme.colorScheme.primary
         else -> ExpenseRed
@@ -375,15 +422,19 @@ fun TransactionRowCard(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
+                val originLabel = when {
+                    txn.isDemoData -> "Demo"
+                    else -> txn.captureSource.name
+                }
                 Text(
-                    text = "${txn.categoryName} • ${DateTimeUtils.formatDate(txn.effectiveAt)} • ${txn.paymentMethod.name}",
+                    text = "${txn.categoryName} • ${DateTimeUtils.formatDate(txn.effectiveAt)} • ${txn.paymentMethod.name} ($originLabel)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (txn.verificationStatus != VerificationStatus.VERIFIED) {
+                if (txn.verificationStatus != VerificationStatus.VERIFIED || isReversal) {
                     Spacer(modifier = Modifier.height(4.dp))
                     StatusBadge(
-                        label = txn.verificationStatus.name.replace('_', ' '),
+                        label = if (isReversal) "REVERSAL" else txn.verificationStatus.name.replace('_', ' '),
                         containerColor = WarningAmberBg,
                         contentColor = Color(0xFF92400E)
                     )

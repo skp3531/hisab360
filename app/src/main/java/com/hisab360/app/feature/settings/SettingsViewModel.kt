@@ -47,6 +47,7 @@ data class SettingsUiState(
     val syncStatus: SyncRunStatus = SyncRunStatus.Idle,
     val isDemoLoaded: Boolean = false,
     val trialBalanceText: String = "",
+    val accountNames: Map<String, String> = emptyMap(),
     val statusMessage: String? = null
 )
 
@@ -76,9 +77,11 @@ class SettingsViewModel @Inject constructor(
         isDemoLoaded,
         trialBalanceText,
         isSignedIn,
-        statusMessage
+        statusMessage,
+        ledgerRepository.observeAccounts()
     ) { values ->
         @Suppress("UNCHECKED_CAST")
+        val accounts = values[11] as List<com.hisab360.app.core.database.entity.AccountEntity>
         SettingsUiState(
             themeMode = values[0] as AppThemeMode,
             appLockEnabled = values[1] as Boolean,
@@ -94,6 +97,7 @@ class SettingsViewModel @Inject constructor(
             syncStatus = values[6] as SyncRunStatus,
             isDemoLoaded = values[7] as Boolean,
             trialBalanceText = values[8] as String,
+            accountNames = accounts.associate { it.id to it.name },
             statusMessage = values[10] as String?
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
@@ -222,15 +226,19 @@ class SettingsViewModel @Inject constructor(
 
     fun resolveConflictKeepLocal(op: SyncOperationEntity) {
         viewModelScope.launch {
-            syncEngine.resolveConflictKeepLocal(op)
-            statusMessage.value = "Kept local version and pushed to cloud."
+            when (val res = syncEngine.resolveConflictKeepLocal(op)) {
+                is AppResult.Success -> statusMessage.value = "Kept local version and pushed to cloud (snapshot archived)."
+                is AppResult.Error -> statusMessage.value = "Keep local failed: ${res.message}"
+            }
         }
     }
 
     fun resolveConflictAcceptServer(op: SyncOperationEntity) {
         viewModelScope.launch {
-            syncEngine.resolveConflictAcceptServer(op)
-            statusMessage.value = "Accepted server state."
+            when (val res = syncEngine.resolveConflictAcceptServer(op)) {
+                is AppResult.Success -> statusMessage.value = "Accepted server state (local snapshot archived)."
+                is AppResult.Error -> statusMessage.value = "Accept server failed: ${res.message}"
+            }
         }
     }
 
@@ -325,7 +333,40 @@ class SettingsViewModel @Inject constructor(
             ledgerRepository.ensureBootstrapped()
             isDemoLoaded.value = false
             isSignedIn.value = false
-            statusMessage.value = "All local financial records cleared."
+            statusMessage.value = "All local financial records deleted. Cloud backup untouched."
+        }
+    }
+
+    fun deleteCloudData() {
+        viewModelScope.launch {
+            val userId = ledgerRepository.activeUserId()
+            when (val res = supabase.deleteUserCloudData(userId)) {
+                is AppResult.Success -> statusMessage.value = "Cloud backup deleted from Supabase. Local device records kept."
+                is AppResult.Error -> statusMessage.value = res.message
+            }
+        }
+    }
+
+    fun deleteAllLocalAndCloudData() {
+        viewModelScope.launch {
+            val userId = ledgerRepository.activeUserId()
+            if (supabase.isConfigured() && supabase.hasActiveSession()) {
+                when (val res = supabase.deleteUserCloudData(userId)) {
+                    is AppResult.Error -> {
+                        statusMessage.value = "Cloud deletion failed: ${res.message}. Local data was preserved."
+                        return@launch
+                    }
+                    is AppResult.Success -> Unit
+                }
+            }
+            withContext(Dispatchers.IO) {
+                db.clearAllTables()
+            }
+            prefs.clearAllPreferences()
+            ledgerRepository.ensureBootstrapped()
+            isDemoLoaded.value = false
+            isSignedIn.value = false
+            statusMessage.value = "All local and cloud financial records deleted."
         }
     }
 

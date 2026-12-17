@@ -44,6 +44,7 @@ import com.hisab360.app.core.database.AccountType
 import com.hisab360.app.core.database.UpiProviderType
 import com.hisab360.app.core.database.entity.AccountEntity
 import com.hisab360.app.core.database.entity.CreditCardEntity
+import com.hisab360.app.core.database.entity.PaymentAppEntity
 import com.hisab360.app.core.designsystem.EmptyStateView
 import com.hisab360.app.core.designsystem.ExpenseRed
 import com.hisab360.app.core.designsystem.HisabCard
@@ -65,10 +66,11 @@ fun AccountsScreen(
     var reconcileTarget by remember { mutableStateOf<AccountEntity?>(null) }
     var cardEmiTarget by remember { mutableStateOf<CreditCardEntity?>(null) }
     var cardStatementTarget by remember { mutableStateOf<CreditCardEntity?>(null) }
+    var linkUpiTarget by remember { mutableStateOf<PaymentAppEntity?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (state.message != null) {
@@ -167,20 +169,35 @@ fun AccountsScreen(
         } else {
             items(state.upiApps, key = { it.id }) { app ->
                 val linkedAccountIds = state.upiLinks.filter { it.paymentAppId == app.id }.map { it.accountId }.toSet()
-                val linkedNames = state.accounts.filter { it.id in linkedAccountIds }.joinToString { it.name }
+                val linkedAccounts = state.accounts.filter { it.id in linkedAccountIds }
+                val linkedNames = linkedAccounts.joinToString { acc ->
+                    if (acc.status == AccountStatus.ARCHIVED) "${acc.name} (Archived)" else acc.name
+                }
+                val isUnlinked = linkedAccountIds.isEmpty() || linkedAccounts.all { it.status == AccountStatus.ARCHIVED }
                 HisabCard {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(app.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = "${app.provider.name.replace('_', ' ')} • ${app.upiHandle.ifBlank { "No VPA set" }}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "Posts to: ${linkedNames.ifBlank { "Unlinked" }}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(app.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "${app.provider.name.replace('_', ' ')} • ${app.upiHandle.ifBlank { "No VPA set" }}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Posts to: ${linkedNames.ifBlank { "Unlinked" }}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isUnlinked) WarningAmber else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        TextButton(onClick = { linkUpiTarget = app }) {
+                            Text(if (linkedAccountIds.isEmpty()) "Link Bank" else "Change")
+                        }
                     }
                 }
             }
@@ -379,6 +396,55 @@ fun AccountsScreen(
                 }) { Text("Link") }
             },
             dismissButton = { TextButton(onClick = { showAddUpi = false }) { Text("Cancel") } }
+        )
+    }
+
+    linkUpiTarget?.let { app ->
+        val activeAccounts = state.accounts.filter { it.status == AccountStatus.ACTIVE && it.type != AccountType.CASH }
+            .ifEmpty { state.accounts.filter { it.status == AccountStatus.ACTIVE } }
+        val currentLinkedId = state.upiLinks.firstOrNull { it.paymentAppId == app.id }?.accountId
+        var selectedAccountId by remember(app.id) {
+            mutableStateOf(currentLinkedId?.takeIf { id -> activeAccounts.any { it.id == id } } ?: activeAccounts.firstOrNull()?.id.orEmpty())
+        }
+        AlertDialog(
+            onDismissRequest = { linkUpiTarget = null },
+            title = { Text("Link ${app.displayName}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Choose which bank account ${app.displayName} posts transactions to:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (activeAccounts.isEmpty()) {
+                        Text(
+                            "No active bank accounts available. Add or restore a bank account first.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WarningAmber
+                        )
+                    } else {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            activeAccounts.forEach { acc ->
+                                FilterChip(
+                                    selected = selectedAccountId == acc.id,
+                                    onClick = { selectedAccountId = acc.id },
+                                    label = { Text(acc.name) }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.linkUpiApp(app.id, selectedAccountId)
+                        linkUpiTarget = null
+                    },
+                    enabled = selectedAccountId.isNotBlank()
+                ) { Text("Save Link") }
+            },
+            dismissButton = { TextButton(onClick = { linkUpiTarget = null }) { Text("Cancel") } }
         )
     }
 

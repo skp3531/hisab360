@@ -271,4 +271,130 @@ class AccountingAndDatabaseTest {
         val (debits, credits) = ledgerRepo.getTrialBalance()
         assertEquals(debits, credits)
     }
+
+    @Test
+    fun upiAccountLinkPersistsAcrossRepeatedUpsertsAndAccountSwitch() = runBlocking {
+        ledgerRepo.ensureBootstrapped()
+        val now = System.currentTimeMillis()
+        val hdfc = ledgerRepo.createAccount("HDFC Salary", "HDFC", AccountType.SAVINGS, "4821", 5_000_000L, now)
+        val icici = ledgerRepo.createAccount("ICICI Savings", "ICICI", AccountType.SAVINGS, "9001", 2_000_000L, now)
+
+        val gpay = ledgerRepo.addPaymentAppAndLink(
+            provider = com.hisab360.app.core.database.UpiProviderType.GOOGLE_PAY,
+            displayName = "Google Pay",
+            upiHandle = "user@okhdfcbank",
+            linkedAccountId = hdfc.id
+        )
+
+        // Simulate repeated parent updates/sync pulls via @Upsert (must NOT cascade-delete child link!)
+        db.accountDao().upsert(
+            hdfc.copy(
+                currentBalancePaise = 4_850_000L,
+                reconciledBalancePaise = 4_850_000L,
+                updatedAt = now + 1000L
+            )
+        )
+        db.paymentAppDao().upsertApp(gpay.copy(displayName = "GPay Updated", updatedAt = now + 2000L))
+
+        val linksAfterUpsert = ledgerRepo.observePaymentAppLinks().first()
+        assertEquals(1, linksAfterUpsert.count { it.paymentAppId == gpay.id && it.accountId == hdfc.id })
+
+        // Switch linked account via repository helper and confirm persistence & no double counting
+        ledgerRepo.linkUpiAppToAccount(gpay.id, icici.id)
+        val linksAfterSwitch = ledgerRepo.observePaymentAppLinks().first()
+        assertEquals(icici.id, linksAfterSwitch.first { it.paymentAppId == gpay.id }.accountId)
+
+        val summary = ledgerRepo.observeDashboardSummary(YearMonth.now()).first()
+        assertEquals(6_850_000L, summary.totalAvailableBalancePaise)
+        assertEquals(6_850_000L, summary.totalAssetsPaise)
+    }
+
+    @Test
+    fun editTransactionAndReversalsPreserveLedgerAndReports() = runBlocking {
+        ledgerRepo.ensureBootstrapped()
+        val now = System.currentTimeMillis()
+        val bank = ledgerRepo.createAccount("Main Bank", "HDFC", AccountType.SAVINGS, "1234", 1_000_000L, now)
+        val cash = ledgerRepo.createAccount("Cash", "Cash", AccountType.CASH, "", 100_000L, now)
+
+        val salary = ledgerRepo.recordTransaction(
+            type = TransactionType.INCOME,
+            amountPaise = 500_000L,
+            destinationAccountId = bank.id,
+            categoryName = "Salary",
+            merchant = "Acme Corp",
+            effectiveAtMillis = now
+        )
+        val spend = ledgerRepo.recordTransaction(
+            type = TransactionType.EXPENSE,
+            amountPaise = 100_000L,
+            sourceAccountId = bank.id,
+            categoryName = "Food",
+            merchant = "Cafe",
+            effectiveAtMillis = now
+        )
+
+        // Metadata-only edit should keep original ID and not alter account balance
+        val metaEdited = ledgerRepo.editTransaction(
+            originalId = spend.id,
+            newAmountPaise = 100_000L,
+            newType = TransactionType.EXPENSE,
+            newSourceAccountId = bank.id,
+            newDestinationAccountId = null,
+            newCreditCardId = null,
+            newCategoryName = "Food",
+            newMerchant = "Cafe Coffee Day",
+            newDescription = "Team coffee",
+            newReferenceNumber = "REF-100",
+            newEffectiveAtMillis = now
+        )
+        assertEquals(spend.id, metaEdited.id)
+        assertEquals("Cafe Coffee Day", db.transactionDao().getById(spend.id)!!.merchant)
+        assertEquals(1_400_000L, db.accountDao().getById(bank.id)!!.currentBalancePaise)
+
+        // Financial edit reverses old ₹1,000 and posts new ₹1,500
+        val amountEdited = ledgerRepo.editTransaction(
+            originalId = spend.id,
+            newAmountPaise = 150_000L,
+            newType = TransactionType.EXPENSE,
+            newSourceAccountId = bank.id,
+            newDestinationAccountId = null,
+            newCreditCardId = null,
+            newCategoryName = "Food",
+            newMerchant = "Cafe Coffee Day",
+            newDescription = "Corrected bill",
+            newReferenceNumber = "REF-100",
+            newEffectiveAtMillis = now
+        )
+        assertTrue(amountEdited.id != spend.id)
+        assertEquals(1_350_000L, db.accountDao().getById(bank.id)!!.currentBalancePaise)
+
+        // ATM withdrawal (₹2,000) is TRANSFER and must not count as expense
+        ledgerRepo.recordTransaction(
+            type = TransactionType.TRANSFER,
+            amountPaise = 200_000L,
+            sourceAccountId = bank.id,
+            destinationAccountId = cash.id,
+            categoryName = "Cash Withdrawal (ATM)",
+            effectiveAtMillis = now
+        )
+
+        // Reversal of INCOME keeps INCOME type (does not turn into REFUND)
+        ledgerRepo.reverseTransaction(salary.id, "Payroll correction")
+        val reversedSalary = db.transactionDao().getAllOnce(ledgerRepo.activeUserId())
+            .first { it.reversedTransactionId == salary.id }
+        assertEquals(TransactionType.INCOME, reversedSalary.type)
+        assertEquals(salary.id, reversedSalary.reversedTransactionId)
+
+        val (debits, credits) = ledgerRepo.getTrialBalance()
+        assertEquals(debits, credits)
+
+        val ym = YearMonth.now()
+        val summary = ledgerRepo.observeDashboardSummary(ym).first()
+        val report = reportsRepo.observeReport(ym).first()
+        assertEquals(summary.monthlyIncomePaise, report.incomePaise)
+        assertEquals(summary.monthlyExpensesPaise, report.expensePaise)
+        assertEquals(summary.monthlySurplusPaise, report.netSavingsPaise)
+        assertEquals(0L, summary.monthlyIncomePaise)
+        assertEquals(150_000L, summary.monthlyExpensesPaise)
+    }
 }

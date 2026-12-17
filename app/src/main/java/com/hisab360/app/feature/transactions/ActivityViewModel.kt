@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.hisab360.app.core.database.TransactionType
 import com.hisab360.app.core.database.VerificationStatus
 import com.hisab360.app.core.database.entity.TransactionEntity
+import com.hisab360.app.core.utilities.DateTimeUtils
+import com.hisab360.app.core.utilities.MoneyFormatter
 import com.hisab360.app.data.repository.LedgerRepository
 import com.hisab360.app.feature.sms.SmsInboxScanner
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -91,6 +93,52 @@ class ActivityViewModel @Inject constructor(
                 statusMessage.value = "Auditable reversal entry posted"
             }.onFailure {
                 statusMessage.value = it.message ?: "Unable to reverse transaction"
+            }
+        }
+    }
+
+    fun editTransaction(
+        original: TransactionEntity,
+        rawAmount: String,
+        categoryName: String,
+        merchant: String,
+        description: String,
+        referenceNumber: String,
+        dateRaw: String
+    ) {
+        val amountPaise = MoneyFormatter.parseToPaise(rawAmount)
+        val parsedDate = DateTimeUtils.parseDisplayDate(dateRaw)
+        if (amountPaise == null || amountPaise <= 0L) {
+            statusMessage.value = "Enter a valid positive amount"
+            return
+        }
+        if (parsedDate == null) {
+            statusMessage.value = "Enter a valid date as DD/MM/YYYY"
+            return
+        }
+        if (categoryName.isBlank()) {
+            statusMessage.value = "Category cannot be empty"
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                ledgerRepository.editTransaction(
+                    originalId = original.id,
+                    newAmountPaise = amountPaise,
+                    newType = original.type,
+                    newSourceAccountId = original.sourceAccountId,
+                    newDestinationAccountId = original.destinationAccountId,
+                    newCreditCardId = original.creditCardId,
+                    newCategoryName = categoryName,
+                    newMerchant = merchant,
+                    newDescription = description,
+                    newReferenceNumber = referenceNumber,
+                    newEffectiveAtMillis = DateTimeUtils.toStartOfDayEpochMillis(parsedDate)
+                )
+            }.onSuccess {
+                statusMessage.value = "Transaction updated with immutable ledger audit trail"
+            }.onFailure {
+                statusMessage.value = it.message ?: "Unable to edit transaction"
             }
         }
     }

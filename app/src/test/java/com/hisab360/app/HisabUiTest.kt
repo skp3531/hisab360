@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.hisab360.app.core.designsystem.Hisab360Theme
+import com.hisab360.app.core.utilities.MoneyFormatter
 import com.hisab360.app.data.repository.DashboardSummary
 import com.hisab360.app.feature.authentication.AppLockScreen
 import com.hisab360.app.feature.authentication.CloudAuthUiState
@@ -36,7 +37,7 @@ class HisabUiTest {
                             totalAvailableBalancePaise = 12_500_000L,
                             monthlyIncomePaise = 9_500_000L,
                             monthlyExpensesPaise = 3_200_000L,
-                            monthlySavingsPaise = 6_300_000L
+                            monthlySurplusPaise = 6_300_000L
                         )
                     ),
                     onPreviousMonth = {},
@@ -107,5 +108,38 @@ class HisabUiTest {
         composeRule.onNodeWithText("Create Account").assertIsDisplayed()
         composeRule.onNodeWithText("Sign In & Sync").performScrollTo().performClick()
         assertTrue(submitted)
+    }
+
+    @Test
+    fun dashboardDisplaysMonthlySurplusAndNetWorthCards() {
+        composeRule.setContent {
+            Hisab360Theme {
+                DashboardScreen(
+                    state = DashboardUiState(
+                        summary = DashboardSummary(
+                            totalAvailableBalancePaise = 22_125_000L,
+                            monthlyIncomePaise = 9_500_000L,
+                            monthlyExpensesPaise = 325_000L,
+                            monthlySurplusPaise = 9_175_000L,
+                            totalAssetsPaise = 22_125_000L,
+                            totalLiabilitiesPaise = 1_500_000L,
+                            netWorthPaise = 20_625_000L
+                        )
+                    ),
+                    onPreviousMonth = {},
+                    onNextMonth = {},
+                    onSelectAccount = {},
+                    onOpenActivity = {},
+                    onOpenEmis = {},
+                    onOpenAccounts = {},
+                    onQuickAddExpense = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Monthly Surplus").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Net Worth").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(MoneyFormatter.formatInr(22_125_000L)).assertIsDisplayed()
+        composeRule.onNodeWithText(MoneyFormatter.formatCompactInr(20_625_000L)).performScrollTo().assertIsDisplayed()
     }
 }

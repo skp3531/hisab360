@@ -122,13 +122,34 @@ class AccountsViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
-            ledgerRepository.addPaymentAppAndLink(
-                provider = provider,
-                displayName = displayName.ifBlank { provider.name.replace('_', ' ') },
-                upiHandle = upiHandle,
-                linkedAccountId = linkedAccountId
-            )
-            message.value = "UPI app linked to bank account"
+            runCatching {
+                ledgerRepository.addPaymentAppAndLink(
+                    provider = provider,
+                    displayName = displayName.ifBlank { provider.name.replace('_', ' ') },
+                    upiHandle = upiHandle,
+                    linkedAccountId = linkedAccountId
+                )
+            }.onSuccess {
+                message.value = "UPI app linked to bank account"
+            }.onFailure {
+                message.value = it.message ?: "Failed to link UPI app"
+            }
+        }
+    }
+
+    fun linkUpiApp(paymentAppId: String, accountId: String) {
+        if (accountId.isBlank()) {
+            message.value = "Select an active bank account to link"
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                ledgerRepository.linkUpiAppToAccount(paymentAppId, accountId)
+            }.onSuccess {
+                message.value = "UPI bank link updated"
+            }.onFailure {
+                message.value = it.message ?: "Failed to update UPI link"
+            }
         }
     }
 

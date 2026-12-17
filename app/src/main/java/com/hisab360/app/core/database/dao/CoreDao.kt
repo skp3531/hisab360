@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Upsert
 import com.hisab360.app.core.database.AccountStatus
 import com.hisab360.app.core.database.CategoryKind
 import com.hisab360.app.core.database.entity.AccountEntity
@@ -17,7 +18,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface UserDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(user: UserEntity)
 
     @Query("SELECT * FROM users WHERE id = :userId AND deletedAt IS NULL LIMIT 1")
@@ -29,7 +30,7 @@ interface UserDao {
 
 @Dao
 interface DeviceDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(device: DeviceEntity)
 
     @Query("SELECT * FROM devices WHERE userId = :userId AND deletedAt IS NULL ORDER BY lastActiveAt DESC")
@@ -38,7 +39,7 @@ interface DeviceDao {
 
 @Dao
 interface AccountDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(account: AccountEntity)
 
     @Update
@@ -82,10 +83,10 @@ interface AccountDao {
 
 @Dao
 interface PaymentAppDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertApp(app: PaymentAppEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertLink(link: AccountPaymentAppEntity)
 
     @Query("SELECT * FROM payment_apps WHERE userId = :userId AND deletedAt IS NULL ORDER BY displayName ASC")
@@ -109,7 +110,7 @@ interface CategoryDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(categories: List<CategoryEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(category: CategoryEntity)
 
     @Query("SELECT * FROM categories WHERE userId = :userId AND deletedAt IS NULL ORDER BY isDefault DESC, name ASC")

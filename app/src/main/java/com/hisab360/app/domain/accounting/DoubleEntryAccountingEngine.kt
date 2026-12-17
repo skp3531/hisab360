@@ -191,7 +191,7 @@ class DoubleEntryAccountingEngine @Inject constructor(
 
             val reversalTxn = original.copy(
                 id = UuidProvider.newUuid(),
-                type = TransactionType.REFUND,
+                type = original.type,
                 description = "Reversal of ${original.id.take(8)}: $reason",
                 effectiveAt = now,
                 reversedTransactionId = original.id,
@@ -310,6 +310,107 @@ class DoubleEntryAccountingEngine @Inject constructor(
                 reversesEntryId = null,
                 lineSpecs = lines,
                 now = now
+            )
+        }
+    }
+
+    /**
+     * Safely edits a posted transaction without mutating immutable journal entries.
+     * Metadata-only edits update the transaction directly with an audit event;
+     * financial changes atomically reverse the original entry and post a corrected entry.
+     */
+    suspend fun editTransaction(
+        userId: String,
+        deviceId: String,
+        originalId: String,
+        newAmountPaise: Long,
+        newType: TransactionType,
+        newSourceAccountId: String?,
+        newDestinationAccountId: String?,
+        newCreditCardId: String?,
+        newCategoryName: String,
+        newMerchant: String,
+        newDescription: String,
+        newReferenceNumber: String,
+        newEffectiveAtMillis: Long,
+        reason: String
+    ): TransactionEntity {
+        require(newAmountPaise > 0L) { "Transaction amount must be positive" }
+        val now = DateTimeUtils.nowEpochMillis()
+        return db.withTransaction {
+            val original = transactionDao.getById(originalId)
+                ?: error("Transaction $originalId not found")
+            require(original.verificationStatus != VerificationStatus.REVERSED) {
+                "Cannot edit an already reversed transaction"
+            }
+
+            val financialChanged = original.amountPaise != newAmountPaise ||
+                original.type != newType ||
+                original.sourceAccountId != newSourceAccountId ||
+                original.destinationAccountId != newDestinationAccountId ||
+                original.creditCardId != newCreditCardId ||
+                original.effectiveAt != newEffectiveAtMillis
+
+            if (!financialChanged) {
+                val updated = original.copy(
+                    categoryName = newCategoryName.trim(),
+                    merchant = newMerchant.trim(),
+                    description = newDescription.trim(),
+                    referenceNumber = newReferenceNumber.trim(),
+                    updatedAt = now,
+                    version = original.version + 1,
+                    syncState = SyncState.PENDING
+                )
+                transactionDao.upsert(updated)
+                enqueueTransactionSync(updated, now)
+                auditDao.insert(
+                    AuditEventEntity(
+                        id = UuidProvider.newUuid(),
+                        userId = userId,
+                        entityType = "transaction",
+                        entityId = updated.id,
+                        action = "EDITED_METADATA",
+                        summary = "Updated metadata on ${updated.id}: $reason",
+                        deviceId = deviceId,
+                        createdAt = now
+                    )
+                )
+                return@withTransaction updated
+            }
+
+            // Financial change: reverse original atomically and post corrected transaction
+            reverseTransaction(
+                userId = userId,
+                deviceId = deviceId,
+                transactionId = originalId,
+                reason = "Edit replacement: $reason"
+            )
+
+            val corrected = original.copy(
+                id = UuidProvider.newUuid(),
+                amountPaise = newAmountPaise,
+                type = newType,
+                sourceAccountId = newSourceAccountId,
+                destinationAccountId = newDestinationAccountId,
+                creditCardId = newCreditCardId,
+                categoryName = newCategoryName.trim(),
+                merchant = newMerchant.trim(),
+                description = newDescription.trim(),
+                referenceNumber = newReferenceNumber.trim(),
+                effectiveAt = newEffectiveAtMillis,
+                reversedTransactionId = null,
+                verificationStatus = VerificationStatus.VERIFIED,
+                createdAt = now,
+                updatedAt = now,
+                syncState = SyncState.PENDING,
+                version = 1L
+            )
+            postTransaction(
+                PostingRequest(
+                    userId = userId,
+                    deviceId = deviceId,
+                    transaction = corrected
+                )
             )
         }
     }

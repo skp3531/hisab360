@@ -37,7 +37,10 @@ data class DashboardSummary(
     val totalAvailableBalancePaise: Long = 0L,
     val monthlyIncomePaise: Long = 0L,
     val monthlyExpensesPaise: Long = 0L,
-    val monthlySavingsPaise: Long = 0L,
+    val monthlySurplusPaise: Long = 0L,
+    val totalAssetsPaise: Long = 0L,
+    val totalLiabilitiesPaise: Long = 0L,
+    val netWorthPaise: Long = 0L,
     val monthlyEmiCommitmentPaise: Long = 0L,
     val totalLoanOutstandingPaise: Long = 0L,
     val totalCardOutstandingPaise: Long = 0L,
@@ -76,9 +79,8 @@ class LedgerRepository @Inject constructor(
                 )
             )
         }
-        if (categoryDao.getAllOnce(userId).isEmpty()) {
-            seedDefaultCategories(userId, now)
-        }
+        // Always ensure all default categories (including Bank Charges & Interest Expense) exist
+        seedDefaultCategories(userId, now)
     }
 
     /**
@@ -145,6 +147,8 @@ class LedgerRepository @Inject constructor(
             "Entertainment" to 0xFFDB2777L,
             "Insurance" to 0xFF0E7490L,
             "Rent" to 0xFF7C3AEDL,
+            "Bank Charges" to 0xFF475569L,
+            "Interest Expense" to 0xFFB91C1CL,
             "EMI & Loan" to 0xFF334155L,
             "Credit Card Bill" to 0xFF1E3A5FL,
             "Other" to 0xFF64748BL
@@ -241,6 +245,7 @@ class LedgerRepository @Inject constructor(
             val monthTxns = txns.filter { txn ->
                 txn.effectiveAt in startMillis..endMillis &&
                     txn.verificationStatus != VerificationStatus.REVERSED &&
+                    txn.reversedTransactionId == null &&
                     (accountFilterId == null ||
                         txn.sourceAccountId == accountFilterId ||
                         txn.destinationAccountId == accountFilterId)
@@ -255,23 +260,29 @@ class LedgerRepository @Inject constructor(
                 .sumOf { it.amountPaise }
 
             val monthlyRefunds = monthTxns
-                .filter { it.type == TransactionType.REFUND && it.reversedTransactionId == null }
+                .filter { it.type == TransactionType.REFUND }
                 .sumOf { it.amountPaise }
 
             val netExpenses = (monthlyExpenses - monthlyRefunds).coerceAtLeast(0L)
-            val monthlySavings = monthlyIncome - netExpenses
+            val monthlySurplus = monthlyIncome - netExpenses
 
             val activeLoans = loans.filter { it.status.name == "ACTIVE" }
             val monthlyEmi = activeLoans.sumOf { it.emiAmountPaise }
             val totalLoanOutstanding = activeLoans.sumOf { it.outstandingPrincipalPaise }
             val totalCardOutstanding = cards.filter { it.status.name == "ACTIVE" }.sumOf { it.outstandingPaise }
+            val totalAssets = filteredAccounts.sumOf { it.currentBalancePaise }
+            val totalLiabilities = if (accountFilterId == null) totalLoanOutstanding + totalCardOutstanding else 0L
+            val netWorth = totalAssets - totalLiabilities
             val pendingReview = txns.count { it.verificationStatus == VerificationStatus.PENDING_REVIEW }
 
             DashboardSummary(
                 totalAvailableBalancePaise = totalAvailableBalance,
                 monthlyIncomePaise = monthlyIncome,
                 monthlyExpensesPaise = netExpenses,
-                monthlySavingsPaise = monthlySavings,
+                monthlySurplusPaise = monthlySurplus,
+                totalAssetsPaise = totalAssets,
+                totalLiabilitiesPaise = totalLiabilities,
+                netWorthPaise = netWorth,
                 monthlyEmiCommitmentPaise = monthlyEmi,
                 totalLoanOutstandingPaise = totalLoanOutstanding,
                 totalCardOutstandingPaise = totalCardOutstanding,
@@ -386,6 +397,37 @@ class LedgerRepository @Inject constructor(
             )
         )
         return app
+    }
+
+    suspend fun linkUpiAppToAccount(paymentAppId: String, accountId: String) {
+        val target = accountDao.getById(accountId)
+            ?: throw IllegalArgumentException("Selected bank account does not exist")
+        require(target.deletedAt == null && target.status == AccountStatus.ACTIVE) {
+            "Cannot link UPI app to an archived or deleted account"
+        }
+        val userId = activeUserId()
+        val now = DateTimeUtils.nowEpochMillis()
+        val activeLinks = paymentAppDao.getLinksOnce(userId).filter { it.paymentAppId == paymentAppId }
+        // Deactivate old default links to other accounts so the UPI app points cleanly to one primary account
+        activeLinks.filter { it.accountId != accountId }.forEach { old ->
+            paymentAppDao.unlink(paymentAppId, old.accountId, now)
+        }
+        val existingTarget = activeLinks.firstOrNull { it.accountId == accountId }
+        val link = existingTarget?.copy(
+            isDefaultForApp = true,
+            deletedAt = null,
+            updatedAt = now,
+            syncState = SyncState.PENDING
+        ) ?: AccountPaymentAppEntity(
+            id = UuidProvider.newUuid(),
+            userId = userId,
+            accountId = accountId,
+            paymentAppId = paymentAppId,
+            isDefaultForApp = true,
+            createdAt = now,
+            updatedAt = now
+        )
+        paymentAppDao.upsertLink(link)
     }
 
     suspend fun addCustomCategory(name: String, kind: CategoryKind, colorHex: Long = 0xFF0E2744L): CategoryEntity {
@@ -504,6 +546,38 @@ class LedgerRepository @Inject constructor(
             deviceId = deviceId(),
             transactionId = transactionId,
             reason = reason.ifBlank { "User requested reversal" }
+        )
+    }
+
+    suspend fun editTransaction(
+        originalId: String,
+        newAmountPaise: Long,
+        newType: TransactionType,
+        newSourceAccountId: String?,
+        newDestinationAccountId: String?,
+        newCreditCardId: String?,
+        newCategoryName: String,
+        newMerchant: String,
+        newDescription: String,
+        newReferenceNumber: String,
+        newEffectiveAtMillis: Long,
+        reason: String = "User edited entry"
+    ): TransactionEntity {
+        return accountingEngine.editTransaction(
+            userId = activeUserId(),
+            deviceId = deviceId(),
+            originalId = originalId,
+            newAmountPaise = newAmountPaise,
+            newType = newType,
+            newSourceAccountId = newSourceAccountId,
+            newDestinationAccountId = newDestinationAccountId,
+            newCreditCardId = newCreditCardId,
+            newCategoryName = newCategoryName,
+            newMerchant = newMerchant,
+            newDescription = newDescription,
+            newReferenceNumber = newReferenceNumber,
+            newEffectiveAtMillis = newEffectiveAtMillis,
+            reason = reason
         )
     }
 

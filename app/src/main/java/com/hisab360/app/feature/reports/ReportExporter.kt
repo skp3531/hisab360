@@ -52,7 +52,7 @@ class ReportExporter @Inject constructor(
         rows += listOf("Hisab 360 Financial Report", snapshot.selectedMonth.toString())
         rows += listOf("Monthly Income (INR)", MoneyFormatter.paiseToPlainDecimal(snapshot.incomePaise))
         rows += listOf("Monthly Expense (INR)", MoneyFormatter.paiseToPlainDecimal(snapshot.expensePaise))
-        rows += listOf("Net Savings (INR)", MoneyFormatter.paiseToPlainDecimal(snapshot.netSavingsPaise))
+        rows += listOf("Monthly Surplus (INR)", MoneyFormatter.paiseToPlainDecimal(snapshot.netSavingsPaise))
         rows += listOf("Loan Outstanding (INR)", MoneyFormatter.paiseToPlainDecimal(snapshot.totalLoanOutstandingPaise))
         rows += listOf("Card Outstanding (INR)", MoneyFormatter.paiseToPlainDecimal(snapshot.totalCardOutstandingPaise))
         rows += listOf("")
@@ -110,7 +110,7 @@ class ReportExporter @Inject constructor(
         y += 22f
 
         val summaryLines = listOf(
-            "Income: ${MoneyFormatter.formatInr(snapshot.incomePaise)}    Expenses: ${MoneyFormatter.formatInr(snapshot.expensePaise)}    Net Savings: ${MoneyFormatter.formatInr(snapshot.netSavingsPaise)}",
+            "Income: ${MoneyFormatter.formatInr(snapshot.incomePaise)}    Expenses: ${MoneyFormatter.formatInr(snapshot.expensePaise)}    Monthly Surplus: ${MoneyFormatter.formatInr(snapshot.netSavingsPaise)}",
             "Monthly EMI: ${MoneyFormatter.formatInr(snapshot.monthlyEmiCommitmentPaise)}    Loan Outstanding: ${MoneyFormatter.formatInr(snapshot.totalLoanOutstandingPaise)}",
             "Credit Card Outstanding: ${MoneyFormatter.formatInr(snapshot.totalCardOutstandingPaise)} (${snapshot.cardUtilizationPercent}% utilization)"
         )

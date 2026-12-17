@@ -92,7 +92,7 @@ fun QuickEntrySheet(
         val kind = if (selectedType == TransactionType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
         val filtered = categories.filter { it.kind == kind }.map { it.name }
         when (selectedType) {
-            TransactionType.TRANSFER -> listOf("Self Transfer", "ATM Withdrawal", "Wallet Top-up")
+            TransactionType.TRANSFER -> listOf("Self Transfer", "ATM Withdrawal", "Cash Deposit", "Wallet Top-up")
             TransactionType.LOAN_PAYMENT -> listOf("EMI & Loan")
             TransactionType.CREDIT_CARD_PAYMENT -> listOf("Credit Card Bill")
             TransactionType.BALANCE_ADJUSTMENT -> listOf("Balance Adjustment")
@@ -154,6 +154,36 @@ fun QuickEntrySheet(
                         },
                         label = { Text("Credit Card") }
                     )
+                }
+            }
+
+            if (selectedType == TransactionType.TRANSFER && accounts.size >= 2) {
+                Text("Quick Transfer Presets", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val cashAcc = accounts.firstOrNull { it.type == com.hisab360.app.core.database.AccountType.CASH }
+                    val bankAcc = accounts.firstOrNull { it.type != com.hisab360.app.core.database.AccountType.CASH }
+                    if (cashAcc != null && bankAcc != null) {
+                        FilterChip(
+                            selected = sourceAccountId == bankAcc.id && destinationAccountId == cashAcc.id,
+                            onClick = {
+                                sourceAccountId = bankAcc.id
+                                destinationAccountId = cashAcc.id
+                                selectedCategory = "ATM Withdrawal"
+                                merchant = "ATM Cash Withdrawal"
+                            },
+                            label = { Text("Cash Withdrawal (ATM)") }
+                        )
+                        FilterChip(
+                            selected = sourceAccountId == cashAcc.id && destinationAccountId == bankAcc.id,
+                            onClick = {
+                                sourceAccountId = cashAcc.id
+                                destinationAccountId = bankAcc.id
+                                selectedCategory = "Cash Deposit"
+                                merchant = "Cash Deposit to Bank"
+                            },
+                            label = { Text("Cash Deposit") }
+                        )
+                    }
                 }
             }
 
