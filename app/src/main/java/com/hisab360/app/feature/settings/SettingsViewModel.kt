@@ -155,8 +155,14 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             when (val res = supabase.signIn(email, password)) {
                 is AppResult.Success -> {
+                    ledgerRepository.attachAuthenticatedUser(res.data.userId, res.data.email)
                     isSignedIn.value = true
-                    statusMessage.value = "Signed in as ${res.data.email}"
+                    val syncRes = syncEngine.syncNow()
+                    statusMessage.value = when (syncRes) {
+                        is SyncRunStatus.Completed -> "Signed in as ${res.data.email} • Synced ${syncRes.pushedCount} records"
+                        is SyncRunStatus.Error -> "Signed in as ${res.data.email} • Sync note: ${syncRes.message}"
+                        else -> "Signed in as ${res.data.email}"
+                    }
                 }
                 is AppResult.Error -> statusMessage.value = res.message
             }
@@ -167,8 +173,14 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             when (val res = supabase.signUp(email, password)) {
                 is AppResult.Success -> {
+                    ledgerRepository.attachAuthenticatedUser(res.data.userId, res.data.email)
                     isSignedIn.value = true
-                    statusMessage.value = "Account created & signed in as ${res.data.email}"
+                    val syncRes = syncEngine.syncNow()
+                    statusMessage.value = when (syncRes) {
+                        is SyncRunStatus.Completed -> "Account created & synced ${syncRes.pushedCount} records"
+                        is SyncRunStatus.Error -> "Account created • Sync note: ${syncRes.message}"
+                        else -> "Account created & signed in as ${res.data.email}"
+                    }
                 }
                 is AppResult.Error -> statusMessage.value = res.message
             }

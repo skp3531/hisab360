@@ -1,5 +1,6 @@
 package com.hisab360.app.data.repository
 
+import androidx.room.withTransaction
 import com.hisab360.app.core.database.AccountStatus
 import com.hisab360.app.core.database.AccountType
 import com.hisab360.app.core.database.CaptureSource
@@ -73,6 +74,56 @@ class LedgerRepository @Inject constructor(
         }
         if (categoryDao.getAllOnce(userId).isEmpty()) {
             seedDefaultCategories(userId, now)
+        }
+    }
+
+    /**
+     * Migrates local offline data owned by LOCAL_DEFAULT_USER_ID to the authenticated
+     * Supabase user UUID so PostgreSQL Row Level Security (auth.uid() = user_id) succeeds.
+     */
+    suspend fun attachAuthenticatedUser(authUserId: String, email: String) {
+        val previousUserId = activeUserId()
+        val now = DateTimeUtils.nowEpochMillis()
+        db.withTransaction {
+            val existingNew = userDao.getById(authUserId)
+            if (existingNew == null) {
+                userDao.upsert(
+                    UserEntity(
+                        id = authUserId,
+                        email = email,
+                        displayName = prefs.getUserDisplayName().ifBlank { "Personal Profile" },
+                        createdAt = now,
+                        updatedAt = now,
+                        syncState = SyncState.PENDING
+                    )
+                )
+            }
+            if (previousUserId != authUserId && previousUserId == SecurityPreferences.LOCAL_DEFAULT_USER_ID) {
+                val sqlDb = db.openHelper.writableDatabase
+                val tablesWithUserId = listOf(
+                    "devices", "accounts", "payment_apps", "account_payment_apps",
+                    "categories", "transactions", "transaction_sources",
+                    "ledger_accounts", "journal_entries", "journal_lines",
+                    "loans", "loan_installments", "loan_payments",
+                    "credit_cards", "card_statements", "card_transactions",
+                    "card_payments", "card_emi_plans", "card_emi_installments",
+                    "budgets", "budget_categories", "recurring_transactions",
+                    "reminders", "import_batches", "import_rows",
+                    "sync_operations", "audit_events"
+                )
+                for (table in tablesWithUserId) {
+                    sqlDb.execSQL(
+                        "UPDATE OR IGNORE $table SET userId = ? WHERE userId = ?",
+                        arrayOf<Any>(authUserId, previousUserId)
+                    )
+                }
+                sqlDb.execSQL("DELETE FROM users WHERE id = ?", arrayOf<Any>(previousUserId))
+            }
+        }
+        prefs.setActiveUserId(authUserId)
+        prefs.setUserProfile(prefs.getUserDisplayName().ifBlank { "Personal Profile" }, email)
+        if (categoryDao.getAllOnce(authUserId).isEmpty()) {
+            seedDefaultCategories(authUserId, now)
         }
     }
 

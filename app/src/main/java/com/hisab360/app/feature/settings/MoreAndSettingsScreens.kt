@@ -252,9 +252,16 @@ fun CloudSyncScreen(
                             if (state.lastSyncTimestamp > 0L) {
                                 Text("Last sync: ${DateTimeUtils.formatDateTime(state.lastSyncTimestamp)}", style = MaterialTheme.typography.bodySmall)
                             }
-                            if (state.syncStatus is SyncRunStatus.Completed) {
-                                val c = state.syncStatus as SyncRunStatus.Completed
-                                Text("Pushed ${c.pushedCount}, conflicts ${c.conflictCount}", style = MaterialTheme.typography.bodySmall, color = IncomeGreen)
+                            when (val st = state.syncStatus) {
+                                is SyncRunStatus.Syncing ->
+                                    Text("Syncing with Supabase...", style = MaterialTheme.typography.bodySmall)
+                                is SyncRunStatus.Completed ->
+                                    Text("Pushed ${st.pushedCount} records, conflicts ${st.conflictCount}", style = MaterialTheme.typography.bodySmall, color = IncomeGreen)
+                                is SyncRunStatus.Error ->
+                                    Text(st.message, style = MaterialTheme.typography.bodySmall, color = ExpenseRed)
+                                is SyncRunStatus.Disabled ->
+                                    Text(st.reason, style = MaterialTheme.typography.bodySmall, color = WarningAmber)
+                                SyncRunStatus.Idle -> Unit
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = viewModel::syncNow) { Text("Sync Now") }
