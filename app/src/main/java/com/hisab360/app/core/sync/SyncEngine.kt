@@ -1,5 +1,6 @@
 package com.hisab360.app.core.sync
 
+import android.util.Log
 import com.hisab360.app.core.database.HisabDatabase
 import com.hisab360.app.core.database.SyncState
 import com.hisab360.app.core.database.entity.SyncOperationEntity
@@ -30,6 +31,11 @@ sealed class SyncRunStatus {
     data class Disabled(val reason: String) : SyncRunStatus()
     data class Error(val message: String) : SyncRunStatus()
 }
+
+private data class PushBatchOutcome(
+    val pushed: Int = 0,
+    val firstError: String? = null
+)
 
 @Singleton
 class SyncEngine @Inject constructor(
@@ -70,6 +76,13 @@ class SyncEngine @Inject constructor(
 
         _status.value = SyncRunStatus.Syncing
         val authUserId = prefs.getSupabaseUserId().ifBlank { ledgerRepository.activeUserId() }
+        val email = prefs.getUserEmail()
+
+        // Migrate any offline LOCAL_DEFAULT_USER_ID records to authenticated Supabase auth.uid()
+        if (ledgerRepository.activeUserId() != authUserId) {
+            ledgerRepository.attachAuthenticatedUser(authUserId, email)
+        }
+
         val userId = ledgerRepository.activeUserId()
         val now = DateTimeUtils.nowEpochMillis()
 
@@ -77,7 +90,7 @@ class SyncEngine @Inject constructor(
         val localUser = db.userDao().getById(userId)
         val userPayload = buildJsonObject {
             put("id", authUserId)
-            put("email", prefs.getUserEmail().ifBlank { localUser?.email.orEmpty() })
+            put("email", email.ifBlank { localUser?.email.orEmpty() })
             put("display_name", localUser?.displayName ?: prefs.getUserDisplayName().ifBlank { "Personal Profile" })
             put("default_currency", localUser?.defaultCurrency ?: "INR")
             put("date_format", localUser?.dateFormat ?: "dd/MM/yyyy")
@@ -89,7 +102,8 @@ class SyncEngine @Inject constructor(
 
         when (val userPush = supabase.upsertRecord("users", userPayload)) {
             is AppResult.Error -> {
-                val err = SyncRunStatus.Error("Failed to sync user profile: ${userPush.message}")
+                Log.e("HisabSync", "User upsert failed: ${userPush.message}")
+                val err = SyncRunStatus.Error("User profile sync failed: ${userPush.message}")
                 _status.value = err
                 return err
             }
@@ -98,17 +112,24 @@ class SyncEngine @Inject constructor(
 
         var pushed = 0
         var conflicts = 0
+        var firstError: String? = null
+        fun collect(outcome: PushBatchOutcome) {
+            pushed += outcome.pushed
+            if (firstError == null && outcome.firstError != null) {
+                firstError = outcome.firstError
+            }
+        }
 
-        // 2. Push parent reference & financial entities in FK-safe order
-        pushed += pushAccounts(authUserId)
-        pushed += pushPaymentApps(authUserId)
-        pushed += pushCategories(authUserId)
-        pushed += pushCreditCards(authUserId)
-        pushed += pushLoans(authUserId)
-        pushed += pushLedgerAccounts(authUserId)
-        pushed += pushBudgets(authUserId)
+        // 2. Push parent reference & financial entities in strict FK dependency order
+        collect(pushAccounts(authUserId))
+        collect(pushPaymentApps(authUserId))
+        collect(pushCategories(authUserId))
+        collect(pushCreditCards(authUserId))
+        collect(pushLoans(authUserId))
+        collect(pushLedgerAccounts(authUserId))
+        collect(pushBudgets(authUserId))
 
-        // 3. Process queued operations (transactions, journal_entries, etc.) with transactions before journals
+        // 3. Process queued operations (transactions before journal_entries)
         val queue = syncDao.getReadyOperations(userId, now).sortedBy { op ->
             when (op.entityType) {
                 "transactions" -> 0
@@ -119,7 +140,7 @@ class SyncEngine @Inject constructor(
         }
 
         for (op in queue) {
-            val normalizedPayload = ensurePayloadUserId(op.payloadJson, authUserId)
+            val normalizedPayload = ensurePayloadUserIdAndTimestamps(op.payloadJson, authUserId, now)
             val result = supabase.upsertRecord(
                 table = op.entityType,
                 payloadJson = normalizedPayload,
@@ -128,9 +149,11 @@ class SyncEngine @Inject constructor(
             when (result) {
                 is AppResult.Success -> {
                     syncDao.deleteById(op.id)
+                    markLocalSynced(op.entityType, op.entityId)
                     pushed++
                 }
                 is AppResult.Error -> {
+                    Log.e("HisabSync", "Op ${op.entityType}/${op.entityId} failed: ${result.message}")
                     if (result.message.startsWith("CONFLICT:")) {
                         conflicts++
                         val snapshot = result.message.removePrefix("CONFLICT:")
@@ -143,8 +166,9 @@ class SyncEngine @Inject constructor(
                             )
                         )
                     } else {
+                        if (firstError == null) firstError = "${op.entityType}: ${result.message}"
                         val nextAttempts = op.attemptCount + 1
-                        val backoffMs = (1L shl min(nextAttempts, 6)) * 30_000L
+                        val backoffMs = (1L shl min(nextAttempts, 4)) * 10_000L
                         syncDao.upsert(
                             op.copy(
                                 attemptCount = nextAttempts,
@@ -158,8 +182,16 @@ class SyncEngine @Inject constructor(
             }
         }
 
-        // 4. Ensure journal lines for synced entries are also uploaded
-        pushed += pushJournalLines(authUserId)
+        // 4. Push any remaining unsynced transactions, journal entries, and journal lines directly
+        collect(pushUnsyncedTransactions(authUserId))
+        collect(pushUnsyncedJournalEntries(authUserId))
+        collect(pushJournalLines(authUserId))
+
+        if (firstError != null) {
+            val errStatus = SyncRunStatus.Error("Synced $pushed records, error: $firstError")
+            _status.value = errStatus
+            return errStatus
+        }
 
         prefs.setLastSyncTimestamp(DateTimeUtils.nowEpochMillis())
         val completed = SyncRunStatus.Completed(pushed, conflicts)
@@ -167,8 +199,17 @@ class SyncEngine @Inject constructor(
         return completed
     }
 
-    private suspend fun pushAccounts(userId: String): Int {
+    private suspend fun markLocalSynced(entityType: String, entityId: String) {
+        if (entityType == "transactions") {
+            db.transactionDao().getById(entityId)?.let { txn ->
+                db.transactionDao().upsert(txn.copy(syncState = SyncState.SYNCED))
+            }
+        }
+    }
+
+    private suspend fun pushAccounts(userId: String): PushBatchOutcome {
         var count = 0
+        var err: String? = null
         for (acc in db.accountDao().getAllOnce(userId).filter { it.syncState != SyncState.SYNCED }) {
             val payload = buildJsonObject {
                 put("id", acc.id)
@@ -191,16 +232,20 @@ class SyncEngine @Inject constructor(
                 put("deleted_at", acc.deletedAt)
                 put("version", acc.version)
             }.toString()
-            if (supabase.upsertRecord("accounts", payload) is AppResult.Success) {
-                db.accountDao().upsert(acc.copy(syncState = SyncState.SYNCED))
-                count++
+            when (val res = supabase.upsertRecord("accounts", payload)) {
+                is AppResult.Success -> {
+                    db.accountDao().upsert(acc.copy(syncState = SyncState.SYNCED))
+                    count++
+                }
+                is AppResult.Error -> if (err == null) err = "accounts: ${res.message}"
             }
         }
-        return count
+        return PushBatchOutcome(count, err)
     }
 
-    private suspend fun pushPaymentApps(userId: String): Int {
+    private suspend fun pushPaymentApps(userId: String): PushBatchOutcome {
         var count = 0
+        var err: String? = null
         for (app in db.paymentAppDao().getAppsOnce(userId).filter { it.syncState != SyncState.SYNCED }) {
             val payload = buildJsonObject {
                 put("id", app.id)
@@ -214,9 +259,12 @@ class SyncEngine @Inject constructor(
                 put("deleted_at", app.deletedAt)
                 put("version", app.version)
             }.toString()
-            if (supabase.upsertRecord("payment_apps", payload) is AppResult.Success) {
-                db.paymentAppDao().upsertApp(app.copy(syncState = SyncState.SYNCED))
-                count++
+            when (val res = supabase.upsertRecord("payment_apps", payload)) {
+                is AppResult.Success -> {
+                    db.paymentAppDao().upsertApp(app.copy(syncState = SyncState.SYNCED))
+                    count++
+                }
+                is AppResult.Error -> if (err == null) err = "payment_apps: ${res.message}"
             }
         }
         for (link in db.paymentAppDao().getLinksOnce(userId).filter { it.syncState != SyncState.SYNCED }) {
@@ -230,16 +278,20 @@ class SyncEngine @Inject constructor(
                 put("updated_at", link.updatedAt)
                 put("deleted_at", link.deletedAt)
             }.toString()
-            if (supabase.upsertRecord("account_payment_apps", payload) is AppResult.Success) {
-                db.paymentAppDao().upsertLink(link.copy(syncState = SyncState.SYNCED))
-                count++
+            when (val res = supabase.upsertRecord("account_payment_apps", payload)) {
+                is AppResult.Success -> {
+                    db.paymentAppDao().upsertLink(link.copy(syncState = SyncState.SYNCED))
+                    count++
+                }
+                is AppResult.Error -> if (err == null) err = "account_payment_apps: ${res.message}"
             }
         }
-        return count
+        return PushBatchOutcome(count, err)
     }
 
-    private suspend fun pushCategories(userId: String): Int {
+    private suspend fun pushCategories(userId: String): PushBatchOutcome {
         var count = 0
+        var err: String? = null
         for (cat in db.categoryDao().getAllOnce(userId).filter { it.syncState != SyncState.SYNCED }) {
             val payload = buildJsonObject {
                 put("id", cat.id)
@@ -254,16 +306,20 @@ class SyncEngine @Inject constructor(
                 put("deleted_at", cat.deletedAt)
                 put("version", cat.version)
             }.toString()
-            if (supabase.upsertRecord("categories", payload) is AppResult.Success) {
-                db.categoryDao().upsert(cat.copy(syncState = SyncState.SYNCED))
-                count++
+            when (val res = supabase.upsertRecord("categories", payload)) {
+                is AppResult.Success -> {
+                    db.categoryDao().upsert(cat.copy(syncState = SyncState.SYNCED))
+                    count++
+                }
+                is AppResult.Error -> if (err == null) err = "categories: ${res.message}"
             }
         }
-        return count
+        return PushBatchOutcome(count, err)
     }
 
-    private suspend fun pushCreditCards(userId: String): Int {
+    private suspend fun pushCreditCards(userId: String): PushBatchOutcome {
         var count = 0
+        var err: String? = null
         for (card in db.creditCardDao().getCardsOnce(userId).filter { it.syncState != SyncState.SYNCED }) {
             val payload = buildJsonObject {
                 put("id", card.id)
@@ -282,16 +338,20 @@ class SyncEngine @Inject constructor(
                 put("deleted_at", card.deletedAt)
                 put("version", card.version)
             }.toString()
-            if (supabase.upsertRecord("credit_cards", payload) is AppResult.Success) {
-                db.creditCardDao().upsertCard(card.copy(syncState = SyncState.SYNCED))
-                count++
+            when (val res = supabase.upsertRecord("credit_cards", payload)) {
+                is AppResult.Success -> {
+                    db.creditCardDao().upsertCard(card.copy(syncState = SyncState.SYNCED))
+                    count++
+                }
+                is AppResult.Error -> if (err == null) err = "credit_cards: ${res.message}"
             }
         }
-        return count
+        return PushBatchOutcome(count, err)
     }
 
-    private suspend fun pushLoans(userId: String): Int {
+    private suspend fun pushLoans(userId: String): PushBatchOutcome {
         var count = 0
+        var err: String? = null
         for (loan in db.loanDao().getLoansOnce(userId).filter { it.syncState != SyncState.SYNCED }) {
             val payload = buildJsonObject {
                 put("id", loan.id)
@@ -316,16 +376,20 @@ class SyncEngine @Inject constructor(
                 put("deleted_at", loan.deletedAt)
                 put("version", loan.version)
             }.toString()
-            if (supabase.upsertRecord("loans", payload) is AppResult.Success) {
-                db.loanDao().upsertLoan(loan.copy(syncState = SyncState.SYNCED))
-                count++
+            when (val res = supabase.upsertRecord("loans", payload)) {
+                is AppResult.Success -> {
+                    db.loanDao().upsertLoan(loan.copy(syncState = SyncState.SYNCED))
+                    count++
+                }
+                is AppResult.Error -> if (err == null) err = "loans: ${res.message}"
             }
         }
-        return count
+        return PushBatchOutcome(count, err)
     }
 
-    private suspend fun pushLedgerAccounts(userId: String): Int {
+    private suspend fun pushLedgerAccounts(userId: String): PushBatchOutcome {
         var count = 0
+        var err: String? = null
         for (la in db.ledgerDao().getAllLedgerAccounts(userId).filter { it.syncState != SyncState.SYNCED }) {
             val payload = buildJsonObject {
                 put("id", la.id)
@@ -339,15 +403,23 @@ class SyncEngine @Inject constructor(
                 put("updated_at", la.updatedAt)
                 put("deleted_at", la.deletedAt)
             }.toString()
-            if (supabase.upsertRecord("ledger_accounts", payload) is AppResult.Success) {
-                count++
+            when (val res = supabase.upsertRecord("ledger_accounts", payload)) {
+                is AppResult.Success -> {
+                    db.openHelper.writableDatabase.execSQL(
+                        "UPDATE ledger_accounts SET syncState = 'SYNCED' WHERE id = ?",
+                        arrayOf<Any>(la.id)
+                    )
+                    count++
+                }
+                is AppResult.Error -> if (err == null) err = "ledger_accounts: ${res.message}"
             }
         }
-        return count
+        return PushBatchOutcome(count, err)
     }
 
-    private suspend fun pushBudgets(userId: String): Int {
+    private suspend fun pushBudgets(userId: String): PushBatchOutcome {
         var count = 0
+        var err: String? = null
         val budgetDao = db.budgetDao()
         val budgets = db.openHelper.readableDatabase.query(
             "SELECT id, yearMonth, overallLimitPaise, alertThresholdPercent, isRecurring, createdAt, updatedAt, version FROM budgets WHERE userId = ? AND syncState != 'SYNCED' AND deletedAt IS NULL",
@@ -367,30 +439,119 @@ class SyncEngine @Inject constructor(
                     put("updated_at", c.getLong(6))
                     put("version", c.getLong(7))
                 }.toString()
-                if (supabase.upsertRecord("budgets", payload) is AppResult.Success) {
-                    count++
-                    for (cat in budgetDao.getBudgetCategoriesOnce(id)) {
-                        val catPayload = buildJsonObject {
-                            put("id", cat.id)
-                            put("user_id", userId)
-                            put("budget_id", cat.budgetId)
-                            put("category_id", cat.categoryId)
-                            put("category_name", cat.categoryName)
-                            put("limit_paise", cat.limitPaise)
-                            put("alert_threshold_percent", cat.alertThresholdPercent)
-                            put("created_at", cat.createdAt)
-                            put("updated_at", cat.updatedAt)
-                        }.toString()
-                        supabase.upsertRecord("budget_categories", catPayload)
+                when (val res = supabase.upsertRecord("budgets", payload)) {
+                    is AppResult.Success -> {
+                        db.openHelper.writableDatabase.execSQL(
+                            "UPDATE budgets SET syncState = 'SYNCED' WHERE id = ?",
+                            arrayOf<Any>(id)
+                        )
+                        count++
+                        for (cat in budgetDao.getBudgetCategoriesOnce(id)) {
+                            val catPayload = buildJsonObject {
+                                put("id", cat.id)
+                                put("user_id", userId)
+                                put("budget_id", cat.budgetId)
+                                put("category_id", cat.categoryId)
+                                put("category_name", cat.categoryName)
+                                put("limit_paise", cat.limitPaise)
+                                put("alert_threshold_percent", cat.alertThresholdPercent)
+                                put("created_at", cat.createdAt)
+                                put("updated_at", cat.updatedAt)
+                            }.toString()
+                            supabase.upsertRecord("budget_categories", catPayload)
+                        }
                     }
+                    is AppResult.Error -> if (err == null) err = "budgets: ${res.message}"
                 }
             }
         }
-        return count
+        return PushBatchOutcome(count, err)
     }
 
-    private suspend fun pushJournalLines(userId: String): Int {
+    private suspend fun pushUnsyncedTransactions(userId: String): PushBatchOutcome {
         var count = 0
+        var err: String? = null
+        for (txn in db.transactionDao().getAllOnce(userId).filter { it.syncState != SyncState.SYNCED }) {
+            val payload = buildJsonObject {
+                put("id", txn.id)
+                put("user_id", userId)
+                put("source_account_id", txn.sourceAccountId)
+                put("destination_account_id", txn.destinationAccountId)
+                put("credit_card_id", txn.creditCardId)
+                put("loan_id", txn.loanId)
+                put("amount_paise", txn.amountPaise)
+                put("type", txn.type.name)
+                put("category_name", txn.categoryName)
+                put("merchant", txn.merchant)
+                put("description", txn.description)
+                put("effective_at", txn.effectiveAt)
+                put("effective_timezone", txn.effectiveTimezone)
+                put("payment_method", txn.paymentMethod.name)
+                put("upi_app_id", txn.upiAppId)
+                put("reference_number", txn.referenceNumber)
+                put("capture_source", txn.captureSource.name)
+                put("verification_status", txn.verificationStatus.name)
+                put("reversed_transaction_id", txn.reversedTransactionId)
+                put("is_recurring_instance", txn.isRecurringInstance)
+                put("created_at", txn.createdAt)
+                put("updated_at", txn.updatedAt)
+                put("deleted_at", txn.deletedAt)
+                put("version", txn.version)
+            }.toString()
+            when (val res = supabase.upsertRecord("transactions", payload)) {
+                is AppResult.Success -> {
+                    db.transactionDao().upsert(txn.copy(syncState = SyncState.SYNCED))
+                    count++
+                }
+                is AppResult.Error -> if (err == null) err = "transactions: ${res.message}"
+            }
+        }
+        return PushBatchOutcome(count, err)
+    }
+
+    private suspend fun pushUnsyncedJournalEntries(userId: String): PushBatchOutcome {
+        var count = 0
+        var err: String? = null
+        val cursor = db.openHelper.readableDatabase.query(
+            "SELECT id, transactionId, idempotencyKey, entryDate, timezone, description, isReversal, reversesEntryId, totalDebitsPaise, totalCreditsPaise, createdAt, updatedAt FROM journal_entries WHERE userId = ? AND syncState != 'SYNCED' AND deletedAt IS NULL",
+            arrayOf(userId)
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0)
+                val payload = buildJsonObject {
+                    put("id", id)
+                    put("user_id", userId)
+                    put("transaction_id", if (c.isNull(1)) null else c.getString(1))
+                    put("idempotency_key", c.getString(2))
+                    put("entry_date", c.getLong(3))
+                    put("timezone", c.getString(4))
+                    put("description", c.getString(5))
+                    put("is_reversal", c.getInt(6) != 0)
+                    put("reverses_entry_id", if (c.isNull(7)) null else c.getString(7))
+                    put("total_debits_paise", c.getLong(8))
+                    put("total_credits_paise", c.getLong(9))
+                    put("created_at", c.getLong(10))
+                    put("updated_at", c.getLong(11))
+                }.toString()
+                when (val res = supabase.upsertRecord("journal_entries", payload)) {
+                    is AppResult.Success -> {
+                        db.openHelper.writableDatabase.execSQL(
+                            "UPDATE journal_entries SET syncState = 'SYNCED' WHERE id = ?",
+                            arrayOf<Any>(id)
+                        )
+                        count++
+                    }
+                    is AppResult.Error -> if (err == null) err = "journal_entries: ${res.message}"
+                }
+            }
+        }
+        return PushBatchOutcome(count, err)
+    }
+
+    private suspend fun pushJournalLines(userId: String): PushBatchOutcome {
+        var count = 0
+        var err: String? = null
         for (line in db.ledgerDao().getAllLines(userId).filter { it.syncState != SyncState.SYNCED }) {
             val payload = buildJsonObject {
                 put("id", line.id)
@@ -405,21 +566,34 @@ class SyncEngine @Inject constructor(
                 put("updated_at", line.updatedAt)
                 put("deleted_at", line.deletedAt)
             }.toString()
-            if (supabase.upsertRecord("journal_lines", payload) is AppResult.Success) {
-                count++
+            when (val res = supabase.upsertRecord("journal_lines", payload)) {
+                is AppResult.Success -> {
+                    db.openHelper.writableDatabase.execSQL(
+                        "UPDATE journal_lines SET syncState = 'SYNCED' WHERE id = ?",
+                        arrayOf<Any>(line.id)
+                    )
+                    count++
+                }
+                is AppResult.Error -> if (err == null) err = "journal_lines: ${res.message}"
             }
         }
-        return count
+        return PushBatchOutcome(count, err)
     }
 
-    private fun ensurePayloadUserId(payloadJson: String, authUserId: String): String {
+    private fun ensurePayloadUserIdAndTimestamps(
+        payloadJson: String,
+        authUserId: String,
+        fallbackNow: Long
+    ): String {
         val obj = runCatching { json.parseToJsonElement(payloadJson).jsonObject }.getOrNull() ?: return payloadJson
         val map = obj.toMutableMap()
         map["user_id"] = JsonPrimitive(authUserId)
-        if (!map.containsKey("created_at") && map.containsKey("updated_at")) {
-            map["created_at"] = map["updated_at"]!!
+        val updatedAt = map["updated_at"] ?: JsonPrimitive(fallbackNow)
+        map["updated_at"] = updatedAt
+        if (!map.containsKey("created_at")) {
+            map["created_at"] = updatedAt
         }
-        map.remove("device_id") // journal_entries table does not have device_id column
+        map.remove("device_id")
         return JsonObject(map).toString()
     }
 
@@ -428,7 +602,11 @@ class SyncEngine @Inject constructor(
         val authUserId = prefs.getSupabaseUserId().ifBlank { ledgerRepository.activeUserId() }
         val result = supabase.upsertRecord(
             table = operation.entityType,
-            payloadJson = ensurePayloadUserId(operation.payloadJson, authUserId),
+            payloadJson = ensurePayloadUserIdAndTimestamps(
+                operation.payloadJson,
+                authUserId,
+                DateTimeUtils.nowEpochMillis()
+            ),
             expectedBaseVersion = null
         )
         if (result is AppResult.Success) {

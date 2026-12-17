@@ -204,7 +204,13 @@ class SettingsViewModel @Inject constructor(
 
     fun syncNow() {
         viewModelScope.launch {
-            syncEngine.syncNow()
+            val res = syncEngine.syncNow()
+            statusMessage.value = when (res) {
+                is SyncRunStatus.Completed -> "Sync completed: ${res.pushedCount} records pushed, ${res.conflictCount} conflicts"
+                is SyncRunStatus.Error -> res.message
+                is SyncRunStatus.Disabled -> res.reason
+                else -> null
+            }
         }
     }
 

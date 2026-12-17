@@ -625,10 +625,14 @@ class DoubleEntryAccountingEngine @Inject constructor(
             put("transaction_id", entry.transactionId)
             put("idempotency_key", entry.idempotencyKey)
             put("entry_date", entry.entryDate)
+            put("timezone", entry.timezone)
             put("description", entry.description)
+            put("is_reversal", entry.isReversal)
+            put("reverses_entry_id", entry.reversesEntryId)
             put("total_debits_paise", entry.totalDebitsPaise)
             put("total_credits_paise", entry.totalCreditsPaise)
-            put("device_id", deviceId)
+            put("created_at", entry.createdAt)
+            put("updated_at", entry.updatedAt)
         }.toString()
         syncDao.upsert(
             SyncOperationEntity(
