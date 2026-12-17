@@ -196,6 +196,31 @@ class AccountsViewModel @Inject constructor(
         }
     }
 
+    fun recordCardStatement(
+        cardId: String,
+        totalDueRaw: String,
+        minimumDueRaw: String,
+        dueDateRaw: String
+    ) {
+        val total = MoneyFormatter.parseToPaise(totalDueRaw)
+        val minDue = MoneyFormatter.parseToPaise(minimumDueRaw.ifBlank { "0" }) ?: 0L
+        val dueDate = DateTimeUtils.parseDisplayDate(dueDateRaw)
+        if (total == null || total <= 0L || dueDate == null) {
+            message.value = "Enter valid total due and DD/MM/YYYY due date"
+            return
+        }
+        viewModelScope.launch {
+            cardRepository.createOrReconcileStatement(
+                creditCardId = cardId,
+                totalDuePaise = total,
+                minimumDuePaise = minDue,
+                statementDate = DateTimeUtils.todayIst(),
+                dueDate = dueDate
+            )
+            message.value = "Card statement saved (${MoneyFormatter.formatInr(total)} due ${DateTimeUtils.formatDate(dueDate)})"
+        }
+    }
+
     fun clearMessage() {
         message.value = null
     }

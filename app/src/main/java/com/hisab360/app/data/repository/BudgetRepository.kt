@@ -8,8 +8,10 @@ import com.hisab360.app.core.database.entity.BudgetCategoryEntity
 import com.hisab360.app.core.database.entity.BudgetEntity
 import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.core.utilities.UuidProvider
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import java.time.YearMonth
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -44,16 +46,17 @@ class BudgetRepository @Inject constructor(
     private val budgetDao = db.budgetDao()
     private val transactionDao = db.transactionDao()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeMonthlyBudgetOverview(yearMonth: YearMonth): Flow<MonthlyBudgetOverview?> {
-        val userId = ledgerRepository.activeUserId()
         val key = yearMonth.toString()
         val (startMillis, endMillis) = DateTimeUtils.monthBounds(yearMonth)
 
-        return combine(
-            budgetDao.observeBudgetForMonth(userId, key),
-            budgetDao.observeAllBudgets(userId),
-            transactionDao.observeInRange(userId, startMillis, endMillis)
-        ) { budget, _, txns ->
+        return ledgerRepository.observeActiveUserId().flatMapLatest { userId ->
+            combine(
+                budgetDao.observeBudgetForMonth(userId, key),
+                budgetDao.observeAllBudgets(userId),
+                transactionDao.observeInRange(userId, startMillis, endMillis)
+            ) { budget, _, txns ->
             if (budget == null) return@combine null
             val catLimits = budgetDao.getBudgetCategoriesOnce(budget.id)
             val expenses = txns.filter {
@@ -93,6 +96,7 @@ class BudgetRepository @Inject constructor(
                 categoryProgress = catProgress
             )
         }
+        }
     }
 
     suspend fun saveMonthlyBudget(
@@ -124,10 +128,19 @@ class BudgetRepository @Inject constructor(
         )
         budgetDao.upsertBudget(budget)
 
+        val existingCategories = budgetDao.getBudgetCategoriesOnce(budget.id)
+            .associateBy { it.categoryName }
+
         categoryLimits.forEach { (catName, limitPaise) ->
             if (limitPaise > 0L) {
+                val existingCat = existingCategories[catName]
                 budgetDao.upsertBudgetCategory(
-                    BudgetCategoryEntity(
+                    existingCat?.copy(
+                        limitPaise = limitPaise,
+                        alertThresholdPercent = alertThresholdPercent,
+                        updatedAt = now,
+                        syncState = SyncState.PENDING
+                    ) ?: BudgetCategoryEntity(
                         id = UuidProvider.newUuid(),
                         userId = userId,
                         budgetId = budget.id,

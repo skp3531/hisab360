@@ -1,6 +1,8 @@
 package com.hisab360.app.feature.settings
 
 import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hisab360.app.core.database.HisabDatabase
@@ -23,6 +25,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.io.File
 import javax.inject.Inject
 
@@ -230,19 +236,83 @@ class SettingsViewModel @Inject constructor(
 
     fun exportAllBackupJson(context: Context) {
         viewModelScope.launch {
-            val file = withContext(Dispatchers.IO) {
-                val userId = ledgerRepository.activeUserId()
-                val txns = db.transactionDao().getAllOnce(userId)
-                val accs = db.accountDao().getAllOnce(userId)
-                val loans = db.loanDao().getLoansOnce(userId)
-                val outDir = File(context.cacheDir, "exports").apply { mkdirs() }
-                val outFile = File(outDir, "hisab360_backup_${System.currentTimeMillis()}.json")
-                outFile.writeText(
-                    """{"accounts":${accs.size},"transactions":${txns.size},"loans":${loans.size},"exportedAt":${System.currentTimeMillis()}}"""
-                )
-                outFile
+            runCatching {
+                val file = withContext(Dispatchers.IO) {
+                    val userId = ledgerRepository.activeUserId()
+                    val txns = db.transactionDao().getAllOnce(userId)
+                    val accs = db.accountDao().getAllOnce(userId)
+                    val loans = db.loanDao().getLoansOnce(userId)
+                    val cards = db.creditCardDao().getCardsOnce(userId)
+                    val json = buildJsonObject {
+                        put("exportedAt", System.currentTimeMillis())
+                        put("currency", "INR")
+                        put("accounts", buildJsonArray {
+                            accs.forEach { a ->
+                                addJsonObject {
+                                    put("id", a.id)
+                                    put("name", a.name)
+                                    put("bankName", a.bankName)
+                                    put("type", a.type.name)
+                                    put("maskedNumber", a.maskedNumber)
+                                    put("currentBalancePaise", a.currentBalancePaise)
+                                }
+                            }
+                        })
+                        put("creditCards", buildJsonArray {
+                            cards.forEach { c ->
+                                addJsonObject {
+                                    put("id", c.id)
+                                    put("nickname", c.nickname)
+                                    put("bankName", c.bankName)
+                                    put("maskedNumber", c.maskedNumber)
+                                    put("creditLimitPaise", c.creditLimitPaise)
+                                    put("outstandingPaise", c.outstandingPaise)
+                                }
+                            }
+                        })
+                        put("loans", buildJsonArray {
+                            loans.forEach { l ->
+                                addJsonObject {
+                                    put("id", l.id)
+                                    put("name", l.name)
+                                    put("lenderName", l.lenderName)
+                                    put("outstandingPrincipalPaise", l.outstandingPrincipalPaise)
+                                    put("emiAmountPaise", l.emiAmountPaise)
+                                }
+                            }
+                        })
+                        put("transactions", buildJsonArray {
+                            txns.forEach { t ->
+                                addJsonObject {
+                                    put("id", t.id)
+                                    put("type", t.type.name)
+                                    put("amountPaise", t.amountPaise)
+                                    put("category", t.categoryName)
+                                    put("merchant", t.merchant)
+                                    put("effectiveAt", t.effectiveAt)
+                                    put("status", t.verificationStatus.name)
+                                }
+                            }
+                        })
+                    }.toString()
+                    val outDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                    val outFile = File(outDir, "hisab360_backup_${System.currentTimeMillis()}.json")
+                    outFile.writeText(json)
+                    outFile
+                }
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(shareIntent, "Export Hisab 360 JSON Backup"))
+                file.name
+            }.onSuccess { fileName ->
+                statusMessage.value = "Exported $fileName"
+            }.onFailure { err ->
+                statusMessage.value = "Backup export failed: ${err.message}"
             }
-            statusMessage.value = "Backup summary saved to ${file.name}"
         }
     }
 

@@ -15,7 +15,9 @@ import com.hisab360.app.core.database.entity.LoanPaymentEntity
 import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.core.utilities.UuidProvider
 import com.hisab360.app.domain.accounting.LoanEmiCalculator
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flatMapLatest
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -27,13 +29,16 @@ class LoanRepository @Inject constructor(
 ) {
     private val loanDao = db.loanDao()
 
-    fun observeLoans(): Flow<List<LoanEntity>> = loanDao.observeLoans(ledgerRepository.activeUserId())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeLoans(): Flow<List<LoanEntity>> =
+        ledgerRepository.observeActiveUserId().flatMapLatest { loanDao.observeLoans(it) }
 
     fun observeInstallments(loanId: String): Flow<List<LoanInstallmentEntity>> =
         loanDao.observeInstallments(loanId)
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeUpcomingInstallments(): Flow<List<LoanInstallmentEntity>> =
-        loanDao.observeUpcomingInstallments(ledgerRepository.activeUserId())
+        ledgerRepository.observeActiveUserId().flatMapLatest { loanDao.observeUpcomingInstallments(it) }
 
     fun observePayments(loanId: String): Flow<List<LoanPaymentEntity>> =
         loanDao.observePayments(loanId)

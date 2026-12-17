@@ -10,8 +10,10 @@ import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.data.repository.BudgetRepository
 import com.hisab360.app.data.repository.LedgerRepository
 import com.hisab360.app.data.repository.MonthlyBudgetOverview
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import java.time.YearMonth
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -61,20 +63,21 @@ class ReportsRepository @Inject constructor(
     private val ledgerRepository: LedgerRepository,
     private val budgetRepository: BudgetRepository
 ) {
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeReport(
         yearMonth: YearMonth,
         accountFilterId: String? = null,
         categoryFilter: String? = null
     ): Flow<FinancialReportSnapshot> {
-        val userId = ledgerRepository.activeUserId()
-        return combine(
-            db.transactionDao().observeAll(userId),
-            db.accountDao().observeAll(userId),
-            db.paymentAppDao().observeApps(userId),
-            db.loanDao().observeLoans(userId),
-            db.creditCardDao().observeCards(userId),
-            budgetRepository.observeMonthlyBudgetOverview(yearMonth)
-        ) { flows ->
+        return ledgerRepository.observeActiveUserId().flatMapLatest { userId ->
+            combine(
+                db.transactionDao().observeAll(userId),
+                db.accountDao().observeAll(userId),
+                db.paymentAppDao().observeApps(userId),
+                db.loanDao().observeLoans(userId),
+                db.creditCardDao().observeCards(userId),
+                budgetRepository.observeMonthlyBudgetOverview(yearMonth)
+            ) { flows ->
             @Suppress("UNCHECKED_CAST")
             val txns = flows[0] as List<TransactionEntity>
             @Suppress("UNCHECKED_CAST")
@@ -180,6 +183,7 @@ class ReportsRepository @Inject constructor(
                 budgetOverview = budgetOverview,
                 filteredTransactions = monthTxns
             )
+            }
         }
     }
 }

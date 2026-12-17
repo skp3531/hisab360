@@ -85,6 +85,8 @@ fun QuickEntrySheet(
     var reference by remember { mutableStateOf("") }
     var dateText by remember { mutableStateOf(DateTimeUtils.formatDate(DateTimeUtils.todayIst())) }
     var useCardForExpense by remember { mutableStateOf(false) }
+    var isPositiveAdjustment by remember { mutableStateOf(true) }
+    var localError by remember { mutableStateOf<String?>(null) }
 
     val availableCategories = remember(selectedType, categories) {
         val kind = if (selectedType == TransactionType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
@@ -151,6 +153,22 @@ fun QuickEntrySheet(
                             paymentMethod = PaymentMethod.CREDIT_CARD
                         },
                         label = { Text("Credit Card") }
+                    )
+                }
+            }
+
+            if (selectedType == TransactionType.BALANCE_ADJUSTMENT) {
+                Text("Adjustment Direction", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = isPositiveAdjustment,
+                        onClick = { isPositiveAdjustment = true },
+                        label = { Text("Increase (+)") }
+                    )
+                    FilterChip(
+                        selected = !isPositiveAdjustment,
+                        onClick = { isPositiveAdjustment = false },
+                        label = { Text("Decrease (-)") }
                     )
                 }
             }
@@ -307,9 +325,10 @@ fun QuickEntrySheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            if (errorMessage != null) {
+            val displayedError = localError ?: errorMessage
+            if (displayedError != null) {
                 Text(
-                    text = errorMessage,
+                    text = displayedError,
                     color = ExpenseRed,
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -322,16 +341,31 @@ fun QuickEntrySheet(
                 TextButton(onClick = onDismiss) { Text("Cancel") }
                 Button(
                     onClick = {
-                        val parsedDate = DateTimeUtils.parseDisplayDate(dateText) ?: DateTimeUtils.todayIst()
+                        val parsedDate = DateTimeUtils.parseDisplayDate(dateText)
+                        if (parsedDate == null) {
+                            localError = "Enter a valid date in DD/MM/YYYY format"
+                            return@Button
+                        }
+                        localError = null
                         val effectiveMillis = DateTimeUtils.toStartOfDayEpochMillis(parsedDate)
                         val resolvedType = if (selectedType == TransactionType.EXPENSE && useCardForExpense) {
                             TransactionType.CREDIT_CARD_PURCHASE
                         } else selectedType
+                        val resolvedSource = when {
+                            useCardForExpense -> null
+                            resolvedType == TransactionType.BALANCE_ADJUSTMENT && isPositiveAdjustment -> null
+                            else -> sourceAccountId
+                        }
+                        val resolvedDest = when {
+                            resolvedType == TransactionType.BALANCE_ADJUSTMENT && isPositiveAdjustment -> sourceAccountId
+                            resolvedType == TransactionType.BALANCE_ADJUSTMENT && !isPositiveAdjustment -> null
+                            else -> destinationAccountId
+                        }
                         onSubmit(
                             resolvedType,
                             amountText,
-                            if (useCardForExpense) null else sourceAccountId,
-                            destinationAccountId,
+                            resolvedSource,
+                            resolvedDest,
                             if (useCardForExpense || resolvedType == TransactionType.CREDIT_CARD_PAYMENT || resolvedType == TransactionType.CREDIT_CARD_PURCHASE) selectedCardId else null,
                             if (resolvedType == TransactionType.LOAN_PAYMENT) selectedLoanId else null,
                             selectedCategory,

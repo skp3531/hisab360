@@ -24,8 +24,11 @@ import com.hisab360.app.core.utilities.UuidProvider
 import com.hisab360.app.domain.accounting.DoubleEntryAccountingEngine
 import com.hisab360.app.domain.accounting.DuplicateDetector
 import com.hisab360.app.domain.accounting.PostingRequest
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import java.time.YearMonth
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -56,6 +59,7 @@ class LedgerRepository @Inject constructor(
     private val cardDao = db.creditCardDao()
 
     fun activeUserId(): String = prefs.getActiveUserId()
+    fun observeActiveUserId(): StateFlow<String> = prefs.activeUserIdFlow
     fun deviceId(): String = prefs.getDeviceId()
 
     suspend fun ensureBootstrapped() {
@@ -183,27 +187,49 @@ class LedgerRepository @Inject constructor(
         categoryDao.insertAllIgnore(expenseCats + incomeCats)
     }
 
-    fun observeAccounts(): Flow<List<AccountEntity>> = accountDao.observeAll(activeUserId())
-    fun observeActiveAccounts(): Flow<List<AccountEntity>> = accountDao.observeByStatus(activeUserId(), AccountStatus.ACTIVE)
-    fun observeTransactions(): Flow<List<TransactionEntity>> = transactionDao.observeAll(activeUserId())
-    fun observePendingReviewTransactions(): Flow<List<TransactionEntity>> =
-        transactionDao.observeByVerificationStatus(activeUserId(), VerificationStatus.PENDING_REVIEW)
-    fun observeCategories(): Flow<List<CategoryEntity>> = categoryDao.observeAll(activeUserId())
-    fun observePaymentApps(): Flow<List<PaymentAppEntity>> = paymentAppDao.observeApps(activeUserId())
-    fun observePaymentAppLinks(): Flow<List<AccountPaymentAppEntity>> = paymentAppDao.observeLinks(activeUserId())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeAccounts(): Flow<List<AccountEntity>> =
+        observeActiveUserId().flatMapLatest { accountDao.observeAll(it) }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeActiveAccounts(): Flow<List<AccountEntity>> =
+        observeActiveUserId().flatMapLatest { accountDao.observeByStatus(it, AccountStatus.ACTIVE) }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeTransactions(): Flow<List<TransactionEntity>> =
+        observeActiveUserId().flatMapLatest { transactionDao.observeAll(it) }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observePendingReviewTransactions(): Flow<List<TransactionEntity>> =
+        observeActiveUserId().flatMapLatest {
+            transactionDao.observeByVerificationStatus(it, VerificationStatus.PENDING_REVIEW)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeCategories(): Flow<List<CategoryEntity>> =
+        observeActiveUserId().flatMapLatest { categoryDao.observeAll(it) }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observePaymentApps(): Flow<List<PaymentAppEntity>> =
+        observeActiveUserId().flatMapLatest { paymentAppDao.observeApps(it) }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observePaymentAppLinks(): Flow<List<AccountPaymentAppEntity>> =
+        observeActiveUserId().flatMapLatest { paymentAppDao.observeLinks(it) }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeDashboardSummary(
         yearMonth: YearMonth,
         accountFilterId: String? = null
     ): Flow<DashboardSummary> {
-        val userId = activeUserId()
         val (startMillis, endMillis) = DateTimeUtils.monthBounds(yearMonth)
-        return combine(
-            accountDao.observeAll(userId),
-            transactionDao.observeAll(userId),
-            loanDao.observeLoans(userId),
-            cardDao.observeCards(userId)
-        ) { accounts, txns, loans, cards ->
+        return observeActiveUserId().flatMapLatest { userId ->
+            combine(
+                accountDao.observeAll(userId),
+                transactionDao.observeAll(userId),
+                loanDao.observeLoans(userId),
+                cardDao.observeCards(userId)
+            ) { accounts, txns, loans, cards ->
             val filteredAccounts = accounts.filter { acc ->
                 acc.status == AccountStatus.ACTIVE &&
                     acc.includeInTotalBalance &&
@@ -251,6 +277,7 @@ class LedgerRepository @Inject constructor(
                 totalCardOutstandingPaise = totalCardOutstanding,
                 pendingReviewCount = pendingReview
             )
+        }
         }
     }
 
@@ -552,12 +579,38 @@ class LedgerRepository @Inject constructor(
 
     suspend fun removeDemoData() {
         val userId = activeUserId()
+        val now = DateTimeUtils.nowEpochMillis()
         val demoTxns = transactionDao.getAllOnce(userId).filter { it.isDemoData }
         demoTxns.forEach { txn ->
             if (txn.verificationStatus != VerificationStatus.REVERSED) {
                 runCatching { reverseTransaction(txn.id, "Removed demo data") }
             }
         }
+        accountDao.getAllOnce(userId)
+            .filter { it.name.endsWith("(Demo)") }
+            .forEach { acc ->
+                accountDao.upsert(
+                    acc.copy(
+                        status = AccountStatus.ARCHIVED,
+                        includeInTotalBalance = false,
+                        deletedAt = now,
+                        updatedAt = now,
+                        syncState = SyncState.PENDING
+                    )
+                )
+            }
+        paymentAppDao.getAppsOnce(userId)
+            .filter { it.displayName.endsWith("(Demo)") }
+            .forEach { app ->
+                paymentAppDao.upsertApp(
+                    app.copy(
+                        isActive = false,
+                        deletedAt = now,
+                        updatedAt = now,
+                        syncState = SyncState.PENDING
+                    )
+                )
+            }
         prefs.setDemoDataLoaded(false)
     }
 }

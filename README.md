@@ -29,9 +29,10 @@ Native Android Personal Finance Manager built with **Kotlin**, **Jetpack Compose
 
 By default, Hisab 360 runs 100% offline with cloud sync disabled. To enable cloud backup and multi-device sync:
 
-1. Create a Supabase project and run both SQL migrations in order in the Supabase SQL Editor:
+1. Create a Supabase project and run the SQL migrations in order in the Supabase SQL Editor:
    - [001_initial_schema.sql](supabase/migrations/001_initial_schema.sql)
    - [002_rls_policies.sql](supabase/migrations/002_rls_policies.sql)
+   - [003_grants.sql](supabase/migrations/003_grants.sql)
 2. Copy `supabase.properties.example` to `supabase.properties` (gitignored) and add your project URL and **anon/publishable** key (never commit or embed a service-role key):
    ```properties
    SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co

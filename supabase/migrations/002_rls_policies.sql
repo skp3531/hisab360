@@ -60,3 +60,8 @@ CREATE TRIGGER trg_immutable_journal_entries
     BEFORE UPDATE ON public.journal_entries
     FOR EACH ROW
     EXECUTE FUNCTION public.prevent_journal_mutation();
+
+-- Ensure authenticated role has table privileges (strictly filtered by RLS above)
+GRANT USAGE ON SCHEMA public TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;

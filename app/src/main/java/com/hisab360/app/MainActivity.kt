@@ -36,9 +36,12 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var supabaseClient: SupabaseClient
     @Inject lateinit var syncEngine: SyncEngine
 
+    private val isUnlockedState = mutableStateOf(true)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        isUnlockedState.value = !prefs.isAppLockEnabled.value
         processAuthCallbackIntent(intent)
         setContent {
             val themeMode by prefs.themeMode.collectAsStateWithLifecycle()
@@ -46,7 +49,7 @@ class MainActivity : FragmentActivity() {
             val biometricEnabled by prefs.isBiometricEnabled.collectAsStateWithLifecycle()
             val hasCloudSession by prefs.hasSupabaseSession.collectAsStateWithLifecycle()
 
-            var isUnlocked by rememberSaveable { mutableStateOf(!prefs.isAppLockEnabled.value) }
+            var isUnlocked by isUnlockedState
             var continuedOffline by rememberSaveable { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
@@ -118,6 +121,17 @@ class MainActivity : FragmentActivity() {
             if (res is AppResult.Success) {
                 ledgerRepository.attachAuthenticatedUser(res.data.userId, res.data.email)
                 syncEngine.syncNow()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (prefs.isAppLockEnabled.value) {
+            val lastBg = prefs.getLastBackgroundTimestamp()
+            val timeoutMs = prefs.autoLockMinutes.value * 60_000L
+            if (lastBg > 0L && System.currentTimeMillis() - lastBg >= timeoutMs) {
+                isUnlockedState.value = false
             }
         }
     }

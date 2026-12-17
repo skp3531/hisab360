@@ -15,7 +15,9 @@ import com.hisab360.app.data.repository.LedgerRepository
 import com.hisab360.app.domain.accounting.DuplicateAssessment
 import com.hisab360.app.domain.accounting.DuplicateConfidence
 import com.hisab360.app.domain.accounting.DuplicateDetector
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flatMapLatest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -42,8 +44,9 @@ class StatementImportRepository @Inject constructor(
 ) {
     private val importDao = db.importDao()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeBatches(): Flow<List<ImportBatchEntity>> =
-        importDao.observeBatches(ledgerRepository.activeUserId())
+        ledgerRepository.observeActiveUserId().flatMapLatest { importDao.observeBatches(it) }
 
     suspend fun stageRowsForReview(
         table: ParsedStatementTable,

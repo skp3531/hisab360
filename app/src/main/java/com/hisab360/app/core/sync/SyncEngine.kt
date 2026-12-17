@@ -30,10 +30,12 @@ import com.hisab360.app.core.security.SecurityPreferences
 import com.hisab360.app.core.utilities.AppResult
 import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.data.repository.LedgerRepository
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -76,9 +78,17 @@ class SyncEngine @Inject constructor(
     private val _status = MutableStateFlow<SyncRunStatus>(SyncRunStatus.Idle)
     val status: StateFlow<SyncRunStatus> = _status.asStateFlow()
 
-    fun observePendingCount(): Flow<Int> = syncDao.observePendingCount(ledgerRepository.activeUserId())
-    fun observeConflictCount(): Flow<Int> = syncDao.observeConflictCount(ledgerRepository.activeUserId())
-    fun observeConflicts(): Flow<List<SyncOperationEntity>> = syncDao.observeConflicts(ledgerRepository.activeUserId())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observePendingCount(): Flow<Int> =
+        ledgerRepository.observeActiveUserId().flatMapLatest { syncDao.observePendingCount(it) }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeConflictCount(): Flow<Int> =
+        ledgerRepository.observeActiveUserId().flatMapLatest { syncDao.observeConflictCount(it) }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeConflicts(): Flow<List<SyncOperationEntity>> =
+        ledgerRepository.observeActiveUserId().flatMapLatest { syncDao.observeConflicts(it) }
 
     suspend fun syncNow(): SyncRunStatus {
         if (!supabase.isConfigured()) {

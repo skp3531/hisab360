@@ -226,5 +226,49 @@ class AccountingAndDatabaseTest {
         val xlsx = exporter.exportXlsx(report)
         assertTrue(csv.exists() && csv.readText().contains("BigBasket"))
         assertTrue(xlsx.exists() && xlsx.length() > 100L)
+
+        // Verify updating the same month's budget category reuses ID without duplicates
+        budgetRepo.saveMonthlyBudget(
+            yearMonth = ym,
+            overallLimitPaise = 1_200_000L,
+            alertThresholdPercent = 80,
+            categoryLimits = mapOf("Groceries" to 950_000L)
+        )
+        val updatedBudget = budgetRepo.observeMonthlyBudgetOverview(ym).first()!!
+        assertEquals(1, updatedBudget.categoryProgress.size)
+        assertEquals(950_000L, updatedBudget.categoryProgress.first().limitPaise)
+    }
+
+    @Test
+    fun balanceAdjustmentAndDemoCleanupPreserveLedgerIntegrity() = runBlocking {
+        ledgerRepo.ensureBootstrapped()
+        val now = System.currentTimeMillis()
+        val bank = ledgerRepo.createAccount("Kotak", "Kotak", AccountType.SAVINGS, "3333", 1_000_000L, now)
+
+        // Positive adjustment (+₹250)
+        ledgerRepo.recordTransaction(
+            type = TransactionType.BALANCE_ADJUSTMENT,
+            amountPaise = 25_000L,
+            destinationAccountId = bank.id,
+            categoryName = "Balance Adjustment",
+            effectiveAtMillis = now
+        )
+        // Negative adjustment (-₹100)
+        ledgerRepo.recordTransaction(
+            type = TransactionType.BALANCE_ADJUSTMENT,
+            amountPaise = 10_000L,
+            sourceAccountId = bank.id,
+            categoryName = "Balance Adjustment",
+            effectiveAtMillis = now
+        )
+        assertEquals(1_015_000L, db.accountDao().getById(bank.id)!!.currentBalancePaise)
+
+        ledgerRepo.loadDemoData()
+        assertTrue(ledgerRepo.observeActiveAccounts().first().any { it.name.endsWith("(Demo)") })
+        ledgerRepo.removeDemoData()
+        assertTrue(ledgerRepo.observeActiveAccounts().first().none { it.name.endsWith("(Demo)") })
+
+        val (debits, credits) = ledgerRepo.getTrialBalance()
+        assertEquals(debits, credits)
     }
 }

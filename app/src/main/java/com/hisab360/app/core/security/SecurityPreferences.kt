@@ -38,6 +38,9 @@ class SecurityPreferences @Inject constructor(
     private val _hasSupabaseSession = MutableStateFlow(hasSavedSupabaseSession())
     val hasSupabaseSession: StateFlow<Boolean> = _hasSupabaseSession.asStateFlow()
 
+    private val _activeUserId = MutableStateFlow(getActiveUserId())
+    val activeUserIdFlow: StateFlow<String> = _activeUserId.asStateFlow()
+
     private fun hasSavedSupabaseSession(): Boolean =
         !prefs.getString(KEY_SB_ACCESS_TOKEN, "").isNullOrBlank() &&
             !prefs.getString(KEY_SB_USER_ID, "").isNullOrBlank()
@@ -126,6 +129,7 @@ class SecurityPreferences @Inject constructor(
 
     fun setActiveUserId(userId: String) {
         prefs.edit().putString(KEY_ACTIVE_USER_ID, userId).apply()
+        _activeUserId.value = userId
     }
 
     fun getUserEmail(): String = prefs.getString(KEY_USER_EMAIL, "").orEmpty()
@@ -202,6 +206,7 @@ class SecurityPreferences @Inject constructor(
         _smsConsentGranted.value = false
         _autoLockMinutes.value = 1
         _hasSupabaseSession.value = false
+        _activeUserId.value = LOCAL_DEFAULT_USER_ID
     }
 
     companion object {

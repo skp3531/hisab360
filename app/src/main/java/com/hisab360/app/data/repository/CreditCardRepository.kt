@@ -18,7 +18,9 @@ import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.core.utilities.UuidProvider
 import com.hisab360.app.domain.accounting.DoubleEntryAccountingEngine
 import com.hisab360.app.domain.accounting.LoanEmiCalculator
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flatMapLatest
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
@@ -34,14 +36,18 @@ class CreditCardRepository @Inject constructor(
 ) {
     private val cardDao = db.creditCardDao()
 
-    fun observeCards(): Flow<List<CreditCardEntity>> = cardDao.observeCards(ledgerRepository.activeUserId())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeCards(): Flow<List<CreditCardEntity>> =
+        ledgerRepository.observeActiveUserId().flatMapLatest { cardDao.observeCards(it) }
     fun observeStatements(cardId: String): Flow<List<CardStatementEntity>> = cardDao.observeStatements(cardId)
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeUnpaidStatements(): Flow<List<CardStatementEntity>> =
-        cardDao.observeUnpaidStatements(ledgerRepository.activeUserId())
+        ledgerRepository.observeActiveUserId().flatMapLatest { cardDao.observeUnpaidStatements(it) }
     fun observeCardTransactions(cardId: String): Flow<List<CardTransactionEntity>> =
         cardDao.observeCardTransactions(cardId)
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeCardEmiPlans(): Flow<List<CardEmiPlanEntity>> =
-        cardDao.observeCardEmiPlans(ledgerRepository.activeUserId())
+        ledgerRepository.observeActiveUserId().flatMapLatest { cardDao.observeCardEmiPlans(it) }
     fun observeCardEmiInstallments(planId: String): Flow<List<CardEmiInstallmentEntity>> =
         cardDao.observeCardEmiInstallments(planId)
 

@@ -64,6 +64,7 @@ fun AccountsScreen(
     var showAddCard by remember { mutableStateOf(false) }
     var reconcileTarget by remember { mutableStateOf<AccountEntity?>(null) }
     var cardEmiTarget by remember { mutableStateOf<CreditCardEntity?>(null) }
+    var cardStatementTarget by remember { mutableStateOf<CreditCardEntity?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -253,8 +254,13 @@ fun AccountsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Limit: ${MoneyFormatter.formatInr(card.creditLimitPaise, showPaise = false)} ($utilPct% used)", style = MaterialTheme.typography.bodySmall)
-                            TextButton(onClick = { cardEmiTarget = card }) {
-                                Text("Convert to EMI")
+                            Row {
+                                TextButton(onClick = { cardStatementTarget = card }) {
+                                    Text("Statement")
+                                }
+                                TextButton(onClick = { cardEmiTarget = card }) {
+                                    Text("Convert EMI")
+                                }
                             }
                         }
                     }
@@ -433,6 +439,33 @@ fun AccountsScreen(
                 }) { Text("Convert") }
             },
             dismissButton = { TextButton(onClick = { cardEmiTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    cardStatementTarget?.let { card ->
+        var totalDue by remember { mutableStateOf(MoneyFormatter.paiseToPlainDecimal(card.outstandingPaise)) }
+        var minDue by remember { mutableStateOf("0") }
+        var dueDate by remember {
+            val defaultDue = com.hisab360.app.core.utilities.DateTimeUtils.todayIst().plusDays(15)
+            mutableStateOf(com.hisab360.app.core.utilities.DateTimeUtils.formatDate(defaultDue))
+        }
+        AlertDialog(
+            onDismissRequest = { cardStatementTarget = null },
+            title = { Text("Record Statement (${card.nickname})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = totalDue, onValueChange = { totalDue = it }, label = { Text("Total Amount Due (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    OutlinedTextField(value = minDue, onValueChange = { minDue = it }, label = { Text("Minimum Due (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    OutlinedTextField(value = dueDate, onValueChange = { dueDate = it }, label = { Text("Due Date (DD/MM/YYYY)") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.recordCardStatement(card.id, totalDue, minDue, dueDate)
+                    cardStatementTarget = null
+                }) { Text("Save Statement") }
+            },
+            dismissButton = { TextButton(onClick = { cardStatementTarget = null }) { Text("Cancel") } }
         )
     }
 }
