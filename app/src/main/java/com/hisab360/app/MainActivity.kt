@@ -40,12 +40,13 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var syncEngine: SyncEngine
 
     private val isUnlockedState = mutableStateOf(true)
+    private val pendingStatementUriState = mutableStateOf<android.net.Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         isUnlockedState.value = !prefs.isAppLockEnabled.value
-        processAuthCallbackIntent(intent)
+        processIncomingIntent(intent)
         setContent {
             val themeMode by prefs.themeMode.collectAsStateWithLifecycle()
             val lockEnabled by prefs.isAppLockEnabled.collectAsStateWithLifecycle()
@@ -112,7 +113,10 @@ class MainActivity : FragmentActivity() {
                         )
                     }
                     else -> {
-                        HisabMainScaffold()
+                        HisabMainScaffold(
+                            pendingStatementUri = pendingStatementUriState.value,
+                            onConsumePendingStatementUri = { pendingStatementUriState.value = null }
+                        )
                     }
                 }
             }
@@ -121,18 +125,34 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        processAuthCallbackIntent(intent)
+        processIncomingIntent(intent)
     }
 
-    private fun processAuthCallbackIntent(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (data.scheme != "hisab360" || data.host != "auth") return
-        val fragmentOrQuery = data.encodedFragment ?: data.encodedQuery ?: return
-        lifecycleScope.launch {
-            val res = supabaseClient.handleAuthDeepLink(fragmentOrQuery)
-            if (res is AppResult.Success) {
-                ledgerRepository.attachAuthenticatedUser(res.data.userId, res.data.email)
-                syncEngine.syncNow()
+    private fun processIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val data = intent.data
+        if (data != null && data.scheme == "hisab360" && data.host == "auth") {
+            val fragmentOrQuery = data.encodedFragment ?: data.encodedQuery ?: return
+            lifecycleScope.launch {
+                val res = supabaseClient.handleAuthDeepLink(fragmentOrQuery)
+                if (res is AppResult.Success) {
+                    ledgerRepository.attachAuthenticatedUser(res.data.userId, res.data.email)
+                    syncEngine.syncNow()
+                }
+            }
+            return
+        }
+
+        when (intent.action) {
+            Intent.ACTION_VIEW -> if (data != null) {
+                pendingStatementUriState.value = data
+            }
+            Intent.ACTION_SEND -> {
+                @Suppress("DEPRECATION")
+                val streamUri = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
+                if (streamUri != null) {
+                    pendingStatementUriState.value = streamUri
+                }
             }
         }
     }

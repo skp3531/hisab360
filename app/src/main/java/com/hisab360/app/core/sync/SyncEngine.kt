@@ -299,9 +299,10 @@ class SyncEngine @Inject constructor(
 
     private suspend fun markLocalSynced(entityType: String, entityId: String) {
         if (entityType == "transactions") {
-            db.transactionDao().getById(entityId)?.let { txn ->
-                db.transactionDao().upsert(txn.copy(syncState = SyncState.SYNCED))
-            }
+            db.openHelper.writableDatabase.execSQL(
+                "UPDATE transactions SET syncState = 'SYNCED' WHERE id = ?",
+                arrayOf<Any>(entityId)
+            )
         } else if (entityType == "journal_entries") {
             db.openHelper.writableDatabase.execSQL(
                 "UPDATE journal_entries SET syncState = 'SYNCED' WHERE id = ?",
@@ -313,7 +314,7 @@ class SyncEngine @Inject constructor(
     private suspend fun pushAccounts(userId: String): PushBatchOutcome {
         var count = 0
         var err: String? = null
-        for (acc in db.accountDao().getAllOnce(userId).filter { it.syncState != SyncState.SYNCED }) {
+        for (acc in db.accountDao().getUnsyncedIncludingDeleted(userId)) {
             val payload = buildJsonObject {
                 put("id", acc.id)
                 put("user_id", userId)
@@ -349,7 +350,7 @@ class SyncEngine @Inject constructor(
     private suspend fun pushPaymentApps(userId: String): PushBatchOutcome {
         var count = 0
         var err: String? = null
-        for (app in db.paymentAppDao().getAppsOnce(userId).filter { it.syncState != SyncState.SYNCED }) {
+        for (app in db.paymentAppDao().getAppsUnsyncedIncludingDeleted(userId)) {
             val payload = buildJsonObject {
                 put("id", app.id)
                 put("user_id", userId)
@@ -370,7 +371,7 @@ class SyncEngine @Inject constructor(
                 is AppResult.Error -> if (err == null) err = "payment_apps: ${res.message}"
             }
         }
-        for (link in db.paymentAppDao().getLinksOnce(userId).filter { it.syncState != SyncState.SYNCED }) {
+        for (link in db.paymentAppDao().getLinksUnsyncedIncludingDeleted(userId)) {
             val payload = buildJsonObject {
                 put("id", link.id)
                 put("user_id", userId)
@@ -423,7 +424,7 @@ class SyncEngine @Inject constructor(
     private suspend fun pushCreditCards(userId: String): PushBatchOutcome {
         var count = 0
         var err: String? = null
-        for (card in db.creditCardDao().getCardsOnce(userId).filter { it.syncState != SyncState.SYNCED }) {
+        for (card in db.creditCardDao().getCardsUnsyncedIncludingDeleted(userId)) {
             val payload = buildJsonObject {
                 put("id", card.id)
                 put("user_id", userId)
@@ -455,7 +456,7 @@ class SyncEngine @Inject constructor(
     private suspend fun pushLoans(userId: String): PushBatchOutcome {
         var count = 0
         var err: String? = null
-        for (loan in db.loanDao().getLoansOnce(userId).filter { it.syncState != SyncState.SYNCED }) {
+        for (loan in db.loanDao().getLoansUnsyncedIncludingDeleted(userId)) {
             val payload = buildJsonObject {
                 put("id", loan.id)
                 put("user_id", userId)
@@ -493,7 +494,7 @@ class SyncEngine @Inject constructor(
     private suspend fun pushLedgerAccounts(userId: String): PushBatchOutcome {
         var count = 0
         var err: String? = null
-        for (la in db.ledgerDao().getAllLedgerAccounts(userId).filter { it.syncState != SyncState.SYNCED }) {
+        for (la in db.ledgerDao().getAllLedgerAccountsUnsynced(userId)) {
             val payload = buildJsonObject {
                 put("id", la.id)
                 put("user_id", userId)
@@ -525,7 +526,7 @@ class SyncEngine @Inject constructor(
         var err: String? = null
         val budgetDao = db.budgetDao()
         val budgets = db.openHelper.readableDatabase.query(
-            "SELECT id, yearMonth, overallLimitPaise, alertThresholdPercent, isRecurring, createdAt, updatedAt, version FROM budgets WHERE userId = ? AND syncState != 'SYNCED' AND deletedAt IS NULL",
+            "SELECT id, yearMonth, overallLimitPaise, alertThresholdPercent, isRecurring, createdAt, updatedAt, deletedAt, version FROM budgets WHERE userId = ? AND syncState != 'SYNCED'",
             arrayOf(userId)
         )
         budgets.use { c ->
@@ -540,7 +541,8 @@ class SyncEngine @Inject constructor(
                     put("is_recurring", c.getInt(4) != 0)
                     put("created_at", c.getLong(5))
                     put("updated_at", c.getLong(6))
-                    put("version", c.getLong(7))
+                    put("deleted_at", if (c.isNull(7)) null else c.getLong(7))
+                    put("version", c.getLong(8))
                 }.toString()
                 when (val res = supabase.upsertRecord("budgets", payload, onConflictColumns = "user_id,year_month")) {
                     is AppResult.Success -> {
@@ -574,7 +576,7 @@ class SyncEngine @Inject constructor(
     private suspend fun pushUnsyncedTransactions(userId: String): PushBatchOutcome {
         var count = 0
         var err: String? = null
-        for (txn in db.transactionDao().getAllOnce(userId).filter { it.syncState != SyncState.SYNCED }) {
+        for (txn in db.transactionDao().getUnsyncedIncludingDeleted(userId)) {
             val payload = buildJsonObject {
                 put("id", txn.id)
                 put("user_id", userId)
@@ -616,7 +618,7 @@ class SyncEngine @Inject constructor(
         var count = 0
         var err: String? = null
         val cursor = db.openHelper.readableDatabase.query(
-            "SELECT id, transactionId, idempotencyKey, entryDate, timezone, description, isReversal, reversesEntryId, totalDebitsPaise, totalCreditsPaise, createdAt, updatedAt FROM journal_entries WHERE userId = ? AND syncState != 'SYNCED' AND deletedAt IS NULL",
+            "SELECT id, transactionId, idempotencyKey, entryDate, timezone, description, isReversal, reversesEntryId, totalDebitsPaise, totalCreditsPaise, createdAt, updatedAt, deletedAt FROM journal_entries WHERE userId = ? AND syncState != 'SYNCED'",
             arrayOf(userId)
         )
         cursor.use { c ->
@@ -636,6 +638,7 @@ class SyncEngine @Inject constructor(
                     put("total_credits_paise", c.getLong(9))
                     put("created_at", c.getLong(10))
                     put("updated_at", c.getLong(11))
+                    put("deleted_at", if (c.isNull(12)) null else c.getLong(12))
                 }.toString()
                 when (val res = supabase.upsertRecord("journal_entries", payload, onConflictColumns = "user_id,idempotency_key")) {
                     is AppResult.Success -> {
@@ -655,7 +658,7 @@ class SyncEngine @Inject constructor(
     private suspend fun pushJournalLines(userId: String): PushBatchOutcome {
         var count = 0
         var err: String? = null
-        for (line in db.ledgerDao().getAllLines(userId).filter { it.syncState != SyncState.SYNCED }) {
+        for (line in db.ledgerDao().getAllLinesUnsyncedIncludingDeleted(userId)) {
             val payload = buildJsonObject {
                 put("id", line.id)
                 put("user_id", userId)
@@ -687,7 +690,7 @@ class SyncEngine @Inject constructor(
         (supabase.fetchUpdatedSince("accounts", sinceMillis) as? AppResult.Success)?.data?.forEach { elem ->
             val o = elem.jsonObject
             val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-            val existing = db.accountDao().getById(id)
+            val existing = db.accountDao().getByIdIncludingDeleted(id)
             if (existing != null && existing.syncState == SyncState.PENDING) return@forEach
             applyServerEntitySnapshot("accounts", o, userId)
         }
@@ -707,7 +710,7 @@ class SyncEngine @Inject constructor(
         (supabase.fetchUpdatedSince("credit_cards", sinceMillis) as? AppResult.Success)?.data?.forEach { elem ->
             val o = elem.jsonObject
             val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-            val existing = db.creditCardDao().getCardById(id)
+            val existing = db.creditCardDao().getCardByIdIncludingDeleted(id)
             if (existing != null && existing.syncState == SyncState.PENDING) return@forEach
             applyServerEntitySnapshot("credit_cards", o, userId)
         }
@@ -715,7 +718,7 @@ class SyncEngine @Inject constructor(
         (supabase.fetchUpdatedSince("loans", sinceMillis) as? AppResult.Success)?.data?.forEach { elem ->
             val o = elem.jsonObject
             val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-            val existing = db.loanDao().getLoanById(id)
+            val existing = db.loanDao().getLoanByIdIncludingDeleted(id)
             if (existing != null && existing.syncState == SyncState.PENDING) return@forEach
             applyServerEntitySnapshot("loans", o, userId)
         }
@@ -727,7 +730,7 @@ class SyncEngine @Inject constructor(
         (supabase.fetchUpdatedSince("transactions", sinceMillis) as? AppResult.Success)?.data?.forEach { elem ->
             val o = elem.jsonObject
             val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-            val existing = db.transactionDao().getById(id)
+            val existing = db.transactionDao().getByIdIncludingDeleted(id)
             if (existing != null && existing.syncState == SyncState.PENDING) return@forEach
             applyServerEntitySnapshot("transactions", o, userId)
         }
@@ -1106,7 +1109,7 @@ class SyncEngine @Inject constructor(
             }
             "journal_entries" -> {
                 val txnId = obj["transaction_id"]?.jsonPrimitive?.contentOrNull ?: return
-                val txn = db.transactionDao().getById(txnId) ?: return
+                val txn = db.transactionDao().getByIdIncludingDeleted(txnId) ?: return
                 val txnPayload = buildJsonObject {
                     put("id", txn.id)
                     put("user_id", authUserId)

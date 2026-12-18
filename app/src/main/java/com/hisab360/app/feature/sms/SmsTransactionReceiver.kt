@@ -88,12 +88,14 @@ class SmsTransactionReceiver : BroadcastReceiver() {
                         continue
                     }
 
-                    val status = if (parsed.isAmbiguous ||
-                        assessment.confidence == DuplicateConfidence.AMBIGUOUS_CANDIDATE
+                    val status = if (
+                        prefs.smsAutoAddVerified.value &&
+                        !parsed.isAmbiguous &&
+                        assessment.confidence == DuplicateConfidence.NONE
                     ) {
-                        VerificationStatus.PENDING_REVIEW
+                        VerificationStatus.VERIFIED
                     } else {
-                        VerificationStatus.PENDING_REVIEW // Require review for SMS detections by default for safety
+                        VerificationStatus.PENDING_REVIEW
                     }
 
                     ledgerRepository.recordTransaction(

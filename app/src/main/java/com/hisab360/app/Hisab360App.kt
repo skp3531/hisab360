@@ -9,8 +9,10 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.hisab360.app.core.security.SecurityPreferences
+import com.hisab360.app.core.sync.AutoSyncManager
 import com.hisab360.app.core.sync.SyncWorker
 import com.hisab360.app.core.sync.WeeklyBackupWorker
+import com.hisab360.app.feature.gmail.GmailStatementSyncWorker
 import com.hisab360.app.feature.notifications.ReminderNotificationManager
 import com.hisab360.app.feature.notifications.ReminderSyncWorker
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -24,6 +26,7 @@ class Hisab360App : Application(), Configuration.Provider {
     @Inject lateinit var workerFactory: HiltWorkerFactory
     @Inject lateinit var notificationManager: ReminderNotificationManager
     @Inject lateinit var prefs: SecurityPreferences
+    @Inject lateinit var autoSyncManager: AutoSyncManager
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -34,6 +37,7 @@ class Hisab360App : Application(), Configuration.Provider {
         super.onCreate()
         PDFBoxResourceLoader.init(applicationContext)
         notificationManager.ensureChannels()
+        autoSyncManager.startObserving()
         scheduleBackgroundWorkers()
     }
 
@@ -67,6 +71,17 @@ class Hisab360App : Application(), Configuration.Provider {
                 WeeklyBackupWorker.WORK_NAME,
                 ExistingPeriodicWorkPolicy.KEEP,
                 weeklyBackupWork
+            )
+        }
+
+        if (prefs.gmailAutoImportEnabled.value && prefs.hasGmailCredentials()) {
+            val gmailWork = PeriodicWorkRequestBuilder<GmailStatementSyncWorker>(1, TimeUnit.DAYS)
+                .setConstraints(syncConstraints)
+                .build()
+            workManager.enqueueUniquePeriodicWork(
+                GmailStatementSyncWorker.WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                gmailWork
             )
         }
     }

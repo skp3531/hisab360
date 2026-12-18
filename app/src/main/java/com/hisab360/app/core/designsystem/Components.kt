@@ -381,6 +381,7 @@ fun AccountCard(
     onReconcile: () -> Unit,
     onToggleIncludeInNetWorth: () -> Unit = {},
     onToggleArchive: () -> Unit,
+    onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -462,6 +463,15 @@ fun AccountCard(
                                     onToggleArchive()
                                 }
                             )
+                            if (onDelete != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Delete Account", color = HisabTheme.colors.expense) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onDelete()
+                                    }
+                                )
+                            }
                         }
                     }
                 }

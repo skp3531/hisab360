@@ -22,4 +22,5 @@ sealed class HisabRoute(val route: String) {
     data object AccountSettings : HisabRoute("account_settings")
     data object SecuritySettings : HisabRoute("security_settings")
     data object SmsSettings : HisabRoute("sms_settings")
+    data object GmailSync : HisabRoute("gmail_sync")
 }

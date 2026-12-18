@@ -47,6 +47,14 @@ data class NormalizedStatementRow(
     val suggestedCategory: String
 )
 
+data class CardStatementPdfSummary(
+    val totalDuePaise: Long?,
+    val minimumDuePaise: Long?,
+    val statementDate: LocalDate?,
+    val dueDate: LocalDate?,
+    val cardLast4: String
+)
+
 sealed class StatementParseOutcome {
     data class Success(val table: ParsedStatementTable) : StatementParseOutcome()
     data object PasswordRequired : StatementParseOutcome()
@@ -430,5 +438,55 @@ object StatementParser {
             idx = idx * 26 + (ch - 'A' + 1)
         }
         return (idx - 1).coerceAtLeast(0)
+    }
+
+    fun extractCardStatementSummary(pdfBytes: ByteArray, password: String? = null): CardStatementPdfSummary? {
+        var doc: PDDocument? = null
+        return try {
+            doc = if (!password.isNullOrEmpty()) {
+                PDDocument.load(ByteArrayInputStream(pdfBytes), password)
+            } else {
+                PDDocument.load(ByteArrayInputStream(pdfBytes))
+            }
+            if (doc.numberOfPages == 0) return null
+            val text = PDFTextStripper().getText(doc).orEmpty()
+            if (text.isBlank()) return null
+            extractCardStatementSummaryFromText(text)
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { doc?.close() }
+        }
+    }
+
+    fun extractCardStatementSummaryFromText(text: String): CardStatementPdfSummary {
+        val totalMatch = Regex(
+            """(?:total\s+(?:amount\s+)?due|new\s+balance|amount\s+payable)[:\s]*(?:INR|Rs\.?|₹)?\s*([0-9][0-9,]*\.[0-9]{2})""",
+            RegexOption.IGNORE_CASE
+        ).find(text)
+        val minMatch = Regex(
+            """(?:minimum\s+(?:amount\s+)?due|min\.?\s*(?:amount\s+)?due)[:\s]*(?:INR|Rs\.?|₹)?\s*([0-9][0-9,]*\.[0-9]{2})""",
+            RegexOption.IGNORE_CASE
+        ).find(text)
+        val dueDateMatch = Regex(
+            """(?:payment\s+due\s+date|due\s+date)[:\s]*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4})""",
+            RegexOption.IGNORE_CASE
+        ).find(text)
+        val stmtDateMatch = Regex(
+            """(?:statement\s+date|billing\s+date)[:\s]*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4})""",
+            RegexOption.IGNORE_CASE
+        ).find(text)
+        val last4Match = Regex(
+            """(?:card\s*(?:no\.?|number)?[:\s]*(?:[xX*\d]{4}[\s-]*){1,3}|[xX*]{4,}[\s-]*|ending\s+(?:with\s+|in\s+)?)(\d{4})""",
+            RegexOption.IGNORE_CASE
+        ).find(text)
+
+        return CardStatementPdfSummary(
+            totalDuePaise = totalMatch?.groupValues?.getOrNull(1)?.let { MoneyFormatter.parseToPaise(it) },
+            minimumDuePaise = minMatch?.groupValues?.getOrNull(1)?.let { MoneyFormatter.parseToPaise(it) },
+            statementDate = stmtDateMatch?.groupValues?.getOrNull(1)?.let { DateTimeUtils.parseFlexibleStatementDate(it) },
+            dueDate = dueDateMatch?.groupValues?.getOrNull(1)?.let { DateTimeUtils.parseFlexibleStatementDate(it) },
+            cardLast4 = last4Match?.groupValues?.getOrNull(1).orEmpty()
+        )
     }
 }

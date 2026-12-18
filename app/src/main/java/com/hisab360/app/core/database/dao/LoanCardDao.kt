@@ -37,8 +37,20 @@ interface LoanDao {
     @Query("SELECT * FROM loans WHERE userId = :userId AND deletedAt IS NULL")
     suspend fun getLoansOnce(userId: String): List<LoanEntity>
 
+    @Query("SELECT * FROM loans WHERE userId = :userId AND syncState != 'SYNCED'")
+    suspend fun getLoansUnsyncedIncludingDeleted(userId: String): List<LoanEntity>
+
     @Query("SELECT * FROM loans WHERE id = :loanId AND deletedAt IS NULL LIMIT 1")
     suspend fun getLoanById(loanId: String): LoanEntity?
+
+    @Query("SELECT * FROM loans WHERE id = :loanId LIMIT 1")
+    suspend fun getLoanByIdIncludingDeleted(loanId: String): LoanEntity?
+
+    @Query("UPDATE loans SET status = 'CLOSED', deletedAt = :deletedAt, updatedAt = :deletedAt, version = version + 1, syncState = 'PENDING' WHERE id = :loanId")
+    suspend fun softDeleteLoan(loanId: String, deletedAt: Long)
+
+    @Query("UPDATE loan_installments SET deletedAt = :deletedAt, updatedAt = :deletedAt, syncState = 'PENDING' WHERE loanId = :loanId AND deletedAt IS NULL")
+    suspend fun softDeleteInstallmentsForLoan(loanId: String, deletedAt: Long)
 
     @Query("SELECT * FROM loan_installments WHERE loanId = :loanId AND deletedAt IS NULL ORDER BY installmentNumber ASC")
     fun observeInstallments(loanId: String): Flow<List<LoanInstallmentEntity>>
@@ -46,10 +58,10 @@ interface LoanDao {
     @Query("SELECT * FROM loan_installments WHERE loanId = :loanId AND deletedAt IS NULL ORDER BY installmentNumber ASC")
     suspend fun getInstallmentsOnce(loanId: String): List<LoanInstallmentEntity>
 
-    @Query("SELECT * FROM loan_installments WHERE userId = :userId AND deletedAt IS NULL AND status IN ('PENDING', 'PARTIALLY_PAID', 'OVERDUE') ORDER BY dueDateEpochMillis ASC")
+    @Query("SELECT * FROM loan_installments WHERE userId = :userId AND deletedAt IS NULL AND status IN ('PENDING', 'PARTIALLY_PAID', 'OVERDUE') AND loanId IN (SELECT id FROM loans WHERE userId = :userId AND deletedAt IS NULL) ORDER BY dueDateEpochMillis ASC")
     fun observeUpcomingInstallments(userId: String): Flow<List<LoanInstallmentEntity>>
 
-    @Query("SELECT * FROM loan_installments WHERE userId = :userId AND deletedAt IS NULL AND status IN ('PENDING', 'PARTIALLY_PAID', 'OVERDUE') ORDER BY dueDateEpochMillis ASC")
+    @Query("SELECT * FROM loan_installments WHERE userId = :userId AND deletedAt IS NULL AND status IN ('PENDING', 'PARTIALLY_PAID', 'OVERDUE') AND loanId IN (SELECT id FROM loans WHERE userId = :userId AND deletedAt IS NULL) ORDER BY dueDateEpochMillis ASC")
     suspend fun getUpcomingInstallmentsOnce(userId: String): List<LoanInstallmentEntity>
 
     @Query("SELECT * FROM loan_payments WHERE loanId = :loanId AND deletedAt IS NULL ORDER BY paymentDateEpochMillis DESC")
@@ -88,8 +100,23 @@ interface CreditCardDao {
     @Query("SELECT * FROM credit_cards WHERE userId = :userId AND deletedAt IS NULL")
     suspend fun getCardsOnce(userId: String): List<CreditCardEntity>
 
+    @Query("SELECT * FROM credit_cards WHERE userId = :userId AND syncState != 'SYNCED'")
+    suspend fun getCardsUnsyncedIncludingDeleted(userId: String): List<CreditCardEntity>
+
     @Query("SELECT * FROM credit_cards WHERE id = :cardId AND deletedAt IS NULL LIMIT 1")
     suspend fun getCardById(cardId: String): CreditCardEntity?
+
+    @Query("SELECT * FROM credit_cards WHERE id = :cardId LIMIT 1")
+    suspend fun getCardByIdIncludingDeleted(cardId: String): CreditCardEntity?
+
+    @Query("UPDATE credit_cards SET status = 'CLOSED', deletedAt = :deletedAt, updatedAt = :deletedAt, version = version + 1, syncState = 'PENDING' WHERE id = :cardId")
+    suspend fun softDeleteCard(cardId: String, deletedAt: Long)
+
+    @Query("UPDATE card_statements SET deletedAt = :deletedAt, updatedAt = :deletedAt, syncState = 'PENDING' WHERE creditCardId = :cardId AND deletedAt IS NULL")
+    suspend fun softDeleteStatementsForCard(cardId: String, deletedAt: Long)
+
+    @Query("UPDATE card_transactions SET deletedAt = :deletedAt, updatedAt = :deletedAt, syncState = 'PENDING' WHERE creditCardId = :cardId AND deletedAt IS NULL")
+    suspend fun softDeleteCardTransactionsForCard(cardId: String, deletedAt: Long)
 
     @Query("UPDATE credit_cards SET outstandingPaise = outstandingPaise + :deltaPaise, updatedAt = :updatedAt, version = version + 1, syncState = 'PENDING' WHERE id = :cardId")
     suspend fun applyOutstandingDelta(cardId: String, deltaPaise: Long, updatedAt: Long)
@@ -97,10 +124,10 @@ interface CreditCardDao {
     @Query("SELECT * FROM card_statements WHERE creditCardId = :cardId AND deletedAt IS NULL ORDER BY dueDateEpochMillis DESC")
     fun observeStatements(cardId: String): Flow<List<CardStatementEntity>>
 
-    @Query("SELECT * FROM card_statements WHERE userId = :userId AND deletedAt IS NULL AND paidAmountPaise < totalDuePaise ORDER BY dueDateEpochMillis ASC")
+    @Query("SELECT * FROM card_statements WHERE userId = :userId AND deletedAt IS NULL AND paidAmountPaise < totalDuePaise AND creditCardId IN (SELECT id FROM credit_cards WHERE userId = :userId AND deletedAt IS NULL) ORDER BY dueDateEpochMillis ASC")
     fun observeUnpaidStatements(userId: String): Flow<List<CardStatementEntity>>
 
-    @Query("SELECT * FROM card_statements WHERE userId = :userId AND deletedAt IS NULL AND paidAmountPaise < totalDuePaise ORDER BY dueDateEpochMillis ASC")
+    @Query("SELECT * FROM card_statements WHERE userId = :userId AND deletedAt IS NULL AND paidAmountPaise < totalDuePaise AND creditCardId IN (SELECT id FROM credit_cards WHERE userId = :userId AND deletedAt IS NULL) ORDER BY dueDateEpochMillis ASC")
     suspend fun getUnpaidStatementsOnce(userId: String): List<CardStatementEntity>
 
     @Query("SELECT * FROM card_transactions WHERE creditCardId = :cardId AND deletedAt IS NULL ORDER BY transactionDateEpochMillis DESC")

@@ -627,4 +627,42 @@ class AccountingAndDatabaseTest {
         val (debits, credits) = ledgerRepo.getTrialBalance()
         assertEquals(debits, credits)
     }
+
+    @Test
+    fun deleteAccountAndComprehensiveDemoCleanupLeaveTombstonesAndBalancedLedger() = runBlocking {
+        ledgerRepo.ensureBootstrapped()
+        val now = System.currentTimeMillis()
+        val realBank = ledgerRepo.createAccount("Real Bank", "SBI", AccountType.SAVINGS, "1111", 500_000L, now)
+        ledgerRepo.recordTransaction(
+            type = TransactionType.EXPENSE,
+            amountPaise = 20_000L,
+            sourceAccountId = realBank.id,
+            categoryName = "Food",
+            merchant = "Real Diner",
+            effectiveAtMillis = now
+        )
+
+        ledgerRepo.loadDemoData()
+        assertTrue(cardRepo.observeCards().first().any { it.nickname.contains("(Demo)") })
+        assertTrue(loanRepo.observeLoans().first().any { it.name.contains("(Demo)") })
+        assertTrue(db.recurringDao().getAllOnce(ledgerRepo.activeUserId()).any { it.title.contains("(Demo)") })
+
+        ledgerRepo.removeDemoData()
+        assertTrue(ledgerRepo.observeAccounts().first().none { it.name.contains("(Demo)") })
+        assertTrue(cardRepo.observeCards().first().none { it.nickname.contains("(Demo)") })
+        assertTrue(loanRepo.observeLoans().first().none { it.name.contains("(Demo)") })
+        assertTrue(cardRepo.observeUnpaidStatements().first().isEmpty())
+        assertTrue(loanRepo.observeUpcomingInstallments().first().isEmpty())
+        assertTrue(db.recurringDao().getAllOnce(ledgerRepo.activeUserId()).none { it.title.contains("(Demo)") })
+
+        // Verify soft-deleted demo accounts appear in getUnsyncedIncludingDeleted for cloud tombstone push
+        assertTrue(db.accountDao().getUnsyncedIncludingDeleted(ledgerRepo.activeUserId()).any { it.deletedAt != null && it.name.contains("(Demo)") })
+
+        // Delete real account directly
+        ledgerRepo.deleteAccount(realBank.id)
+        assertNull(db.accountDao().getById(realBank.id))
+
+        val (debits, credits) = ledgerRepo.getTrialBalance()
+        assertEquals(debits, credits)
+    }
 }

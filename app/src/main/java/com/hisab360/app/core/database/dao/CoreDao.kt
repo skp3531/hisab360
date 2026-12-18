@@ -54,8 +54,17 @@ interface AccountDao {
     @Query("SELECT * FROM accounts WHERE id = :accountId AND deletedAt IS NULL LIMIT 1")
     suspend fun getById(accountId: String): AccountEntity?
 
+    @Query("SELECT * FROM accounts WHERE id = :accountId LIMIT 1")
+    suspend fun getByIdIncludingDeleted(accountId: String): AccountEntity?
+
     @Query("SELECT * FROM accounts WHERE userId = :userId AND deletedAt IS NULL")
     suspend fun getAllOnce(userId: String): List<AccountEntity>
+
+    @Query("SELECT * FROM accounts WHERE userId = :userId AND syncState != 'SYNCED'")
+    suspend fun getUnsyncedIncludingDeleted(userId: String): List<AccountEntity>
+
+    @Query("UPDATE accounts SET status = 'ARCHIVED', includeInTotalBalance = 0, deletedAt = :deletedAt, updatedAt = :deletedAt, version = version + 1, syncState = 'PENDING' WHERE id = :accountId")
+    suspend fun softDelete(accountId: String, deletedAt: Long)
 
     @Query(
         "UPDATE accounts SET currentBalancePaise = currentBalancePaise + :deltaPaise, " +
@@ -95,14 +104,29 @@ interface PaymentAppDao {
     @Query("SELECT * FROM payment_apps WHERE userId = :userId AND deletedAt IS NULL")
     suspend fun getAppsOnce(userId: String): List<PaymentAppEntity>
 
+    @Query("SELECT * FROM payment_apps WHERE userId = :userId AND syncState != 'SYNCED'")
+    suspend fun getAppsUnsyncedIncludingDeleted(userId: String): List<PaymentAppEntity>
+
+    @Query("UPDATE payment_apps SET isActive = 0, deletedAt = :deletedAt, updatedAt = :deletedAt, version = version + 1, syncState = 'PENDING' WHERE id = :appId")
+    suspend fun softDeleteApp(appId: String, deletedAt: Long)
+
     @Query("SELECT * FROM account_payment_apps WHERE userId = :userId AND deletedAt IS NULL")
     fun observeLinks(userId: String): Flow<List<AccountPaymentAppEntity>>
 
     @Query("SELECT * FROM account_payment_apps WHERE userId = :userId AND deletedAt IS NULL")
     suspend fun getLinksOnce(userId: String): List<AccountPaymentAppEntity>
 
+    @Query("SELECT * FROM account_payment_apps WHERE userId = :userId AND syncState != 'SYNCED'")
+    suspend fun getLinksUnsyncedIncludingDeleted(userId: String): List<AccountPaymentAppEntity>
+
     @Query("UPDATE account_payment_apps SET deletedAt = :deletedAt, updatedAt = :deletedAt, syncState = 'PENDING' WHERE paymentAppId = :paymentAppId AND accountId = :accountId")
     suspend fun unlink(paymentAppId: String, accountId: String, deletedAt: Long)
+
+    @Query("UPDATE account_payment_apps SET deletedAt = :deletedAt, updatedAt = :deletedAt, syncState = 'PENDING' WHERE paymentAppId = :paymentAppId AND deletedAt IS NULL")
+    suspend fun softDeleteLinksForApp(paymentAppId: String, deletedAt: Long)
+
+    @Query("UPDATE account_payment_apps SET deletedAt = :deletedAt, updatedAt = :deletedAt, syncState = 'PENDING' WHERE accountId = :accountId AND deletedAt IS NULL")
+    suspend fun softDeleteLinksForAccount(accountId: String, deletedAt: Long)
 }
 
 @Dao

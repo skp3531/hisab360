@@ -41,8 +41,12 @@ data class SettingsUiState(
     val hasPinConfigured: Boolean = false,
     val biometricEnabled: Boolean = false,
     val smsConsentGranted: Boolean = false,
+    val smsAutoAddVerified: Boolean = true,
     val smsSenderRules: List<SmsSenderRule> = SecurityPreferences.DEFAULT_SMS_SENDER_RULES,
     val hasSmsPermission: Boolean = false,
+    val gmailAutoImportEnabled: Boolean = false,
+    val gmailEmail: String = "",
+    val hasGmailConnected: Boolean = false,
     val isSupabaseConfigured: Boolean = false,
     val isSignedIn: Boolean = false,
     val userEmail: String = "",
@@ -63,7 +67,9 @@ private data class PrefsUiSlice(
     val appLockEnabled: Boolean,
     val biometricEnabled: Boolean,
     val smsConsentGranted: Boolean,
+    val smsAutoAddVerified: Boolean,
     val smsSenderRules: List<SmsSenderRule>,
+    val gmailAutoImportEnabled: Boolean,
     val weeklyAutoBackupEnabled: Boolean,
     val lastBackupTimestamp: Long
 )
@@ -90,7 +96,9 @@ class SettingsViewModel @Inject constructor(
         prefs.isAppLockEnabled,
         prefs.isBiometricEnabled,
         prefs.smsConsentGranted,
+        prefs.smsAutoAddVerified,
         prefs.smsSenderRules,
+        prefs.gmailAutoImportEnabled,
         prefs.weeklyAutoBackupEnabled,
         prefs.lastBackupTimestamp
     ) { values ->
@@ -100,9 +108,11 @@ class SettingsViewModel @Inject constructor(
             appLockEnabled = values[1] as Boolean,
             biometricEnabled = values[2] as Boolean,
             smsConsentGranted = values[3] as Boolean,
-            smsSenderRules = values[4] as List<SmsSenderRule>,
-            weeklyAutoBackupEnabled = values[5] as Boolean,
-            lastBackupTimestamp = values[6] as Long
+            smsAutoAddVerified = values[4] as Boolean,
+            smsSenderRules = values[5] as List<SmsSenderRule>,
+            gmailAutoImportEnabled = values[6] as Boolean,
+            weeklyAutoBackupEnabled = values[7] as Boolean,
+            lastBackupTimestamp = values[8] as Long
         )
     }
 
@@ -128,8 +138,12 @@ class SettingsViewModel @Inject constructor(
             hasPinConfigured = prefs.hasPinConfigured(),
             biometricEnabled = p.biometricEnabled,
             smsConsentGranted = p.smsConsentGranted,
+            smsAutoAddVerified = p.smsAutoAddVerified,
             smsSenderRules = p.smsSenderRules,
             hasSmsPermission = smsInboxScanner.hasSmsPermission(),
+            gmailAutoImportEnabled = p.gmailAutoImportEnabled,
+            gmailEmail = prefs.getGmailEmail(),
+            hasGmailConnected = prefs.hasGmailCredentials(),
             isSupabaseConfigured = supabase.isConfigured(),
             isSignedIn = (values[6] as Boolean) || supabase.hasActiveSession(),
             userEmail = prefs.getUserEmail(),
@@ -175,7 +189,20 @@ class SettingsViewModel @Inject constructor(
 
     fun setSmsConsent(granted: Boolean) {
         prefs.setSmsConsentGranted(granted)
-        statusMessage.value = if (granted) "SMS detection consent recorded." else "SMS detection disabled."
+        if (granted && smsInboxScanner.hasSmsPermission()) {
+            scanRecentSmsNow()
+        } else {
+            statusMessage.value = if (granted) "Auto SMS detection enabled." else "SMS detection disabled."
+        }
+    }
+
+    fun setSmsAutoAddVerified(enabled: Boolean) {
+        prefs.setSmsAutoAddVerified(enabled)
+        statusMessage.value = if (enabled) {
+            "Verified bank SMS will be added automatically."
+        } else {
+            "Detected bank SMS will pause in Transaction Review."
+        }
     }
 
     fun toggleSmsSender(senderId: String) {
@@ -234,7 +261,12 @@ class SettingsViewModel @Inject constructor(
     fun scanRecentSmsNow() {
         viewModelScope.launch {
             val res = smsInboxScanner.scanRecentBankSms()
-            statusMessage.value = "Scanned ${res.scannedCount} messages: ${res.importedForReviewCount} added for review, ${res.skippedDuplicatesCount} duplicates skipped."
+            statusMessage.value = buildString {
+                append("Checked ${res.scannedCount} SMS: ")
+                append("${res.autoAddedCount} auto-added")
+                if (res.importedForReviewCount > 0) append(", ${res.importedForReviewCount} queued for review")
+                append(", ${res.skippedDuplicatesCount} duplicates skipped.")
+            }
         }
     }
 

@@ -199,6 +199,18 @@ class CreditCardRepository @Inject constructor(
         return statement
     }
 
+    suspend fun deleteCard(cardId: String) {
+        val now = DateTimeUtils.nowEpochMillis()
+        val userId = ledgerRepository.activeUserId()
+        // Delete transactions attached to this card first so trial balance stays balanced
+        db.transactionDao().getAllOnce(userId)
+            .filter { it.creditCardId == cardId }
+            .forEach { txn -> runCatching { ledgerRepository.deleteTransaction(txn.id, "Credit card deleted") } }
+        cardDao.softDeleteStatementsForCard(cardId, now)
+        cardDao.softDeleteCardTransactionsForCard(cardId, now)
+        cardDao.softDeleteCard(cardId, now)
+    }
+
     /**
      * Converts a card purchase into an EMI plan without double-counting the original purchase expense.
      */

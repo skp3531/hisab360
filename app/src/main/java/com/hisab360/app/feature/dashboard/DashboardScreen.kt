@@ -2,6 +2,7 @@ package com.hisab360.app.feature.dashboard
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -277,6 +278,77 @@ fun DashboardScreen(
                             color = if (HisabTheme.colors.isDark) HisabTheme.colors.warning else Color(0xFF92400E),
                             modifier = Modifier.weight(1f)
                         )
+                    }
+                }
+            }
+        }
+
+        // Upcoming Card Bills & EMIs (easy access from Home)
+        if (state.unpaidStatements.isNotEmpty() || state.upcomingInstallments.isNotEmpty()) {
+            item {
+                SectionHeader(
+                    title = "Upcoming Bills & EMIs",
+                    actionLabel = if (state.unpaidStatements.isNotEmpty()) "Cards" else "EMIs",
+                    onActionClick = if (state.unpaidStatements.isNotEmpty()) onOpenAccounts else onOpenEmis
+                )
+            }
+            item {
+                HisabCard {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        state.unpaidStatements.take(2).forEach { stmt ->
+                            val cardName = state.cards.firstOrNull { it.id == stmt.creditCardId }?.nickname ?: "Credit Card"
+                            val remaining = (stmt.totalDuePaise - stmt.paidAmountPaise).coerceAtLeast(0L)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = onOpenAccounts),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(cardName, style = MaterialTheme.typography.titleSmall, color = HisabTheme.colors.textPrimary)
+                                    Text(
+                                        "Card bill due ${DateTimeUtils.formatDate(stmt.dueDateEpochMillis)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = HisabTheme.colors.textSecondary
+                                    )
+                                }
+                                Text(
+                                    MoneyFormatter.formatInr(remaining),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HisabTheme.colors.expense
+                                )
+                            }
+                        }
+                        state.upcomingInstallments.take(2).forEach { inst ->
+                            val loanName = state.loans.firstOrNull { it.id == inst.loanId }?.name ?: "Loan EMI"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = onOpenEmis),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(loanName, style = MaterialTheme.typography.titleSmall, color = HisabTheme.colors.textPrimary)
+                                    Text(
+                                        "EMI #${inst.installmentNumber} due ${DateTimeUtils.formatDate(inst.dueDateEpochMillis)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = HisabTheme.colors.textSecondary
+                                    )
+                                }
+                                Text(
+                                    MoneyFormatter.formatInr(inst.totalDuePaise),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = HisabTheme.colors.textPrimary
+                                )
+                            }
+                        }
                     }
                 }
             }

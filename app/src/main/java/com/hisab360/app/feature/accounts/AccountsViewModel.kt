@@ -256,6 +256,42 @@ class AccountsViewModel @Inject constructor(
         }
     }
 
+    fun deleteAccount(account: AccountEntity) {
+        viewModelScope.launch {
+            runCatching {
+                ledgerRepository.deleteAccount(account.id)
+            }.onSuccess {
+                message.value = "${account.name} deleted"
+            }.onFailure {
+                message.value = it.message ?: "Failed to delete account"
+            }
+        }
+    }
+
+    fun deletePaymentApp(app: PaymentAppEntity) {
+        viewModelScope.launch {
+            runCatching {
+                ledgerRepository.deletePaymentApp(app.id)
+            }.onSuccess {
+                message.value = "${app.displayName} removed"
+            }.onFailure {
+                message.value = it.message ?: "Failed to remove UPI app"
+            }
+        }
+    }
+
+    fun deleteCreditCard(card: CreditCardEntity) {
+        viewModelScope.launch {
+            runCatching {
+                cardRepository.deleteCard(card.id)
+            }.onSuccess {
+                message.value = "${card.nickname} deleted"
+            }.onFailure {
+                message.value = it.message ?: "Failed to delete credit card"
+            }
+        }
+    }
+
     fun clearMessage() {
         message.value = null
     }

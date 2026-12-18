@@ -24,6 +24,15 @@ data class SmsSenderRule(
     val isDefault: Boolean = false
 )
 
+@Serializable
+data class GmailCardRule(
+    val cardId: String,
+    val senderKeyword: String = "",
+    val encryptedPdfPassword: String = "",
+    val enabled: Boolean = true,
+    val lastImportedMonth: String = ""
+)
+
 @Singleton
 class SecurityPreferences @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -43,8 +52,17 @@ class SecurityPreferences @Inject constructor(
     private val _smsConsentGranted = MutableStateFlow(prefs.getBoolean(KEY_SMS_CONSENT, false))
     val smsConsentGranted: StateFlow<Boolean> = _smsConsentGranted.asStateFlow()
 
+    private val _smsAutoAddVerified = MutableStateFlow(prefs.getBoolean(KEY_SMS_AUTO_ADD, true))
+    val smsAutoAddVerified: StateFlow<Boolean> = _smsAutoAddVerified.asStateFlow()
+
     private val _smsSenderRules = MutableStateFlow(readSmsSenderRules())
     val smsSenderRules: StateFlow<List<SmsSenderRule>> = _smsSenderRules.asStateFlow()
+
+    private val _gmailAutoImportEnabled = MutableStateFlow(prefs.getBoolean(KEY_GMAIL_AUTO_IMPORT, false))
+    val gmailAutoImportEnabled: StateFlow<Boolean> = _gmailAutoImportEnabled.asStateFlow()
+
+    private val _gmailCardRules = MutableStateFlow(readGmailCardRules())
+    val gmailCardRules: StateFlow<List<GmailCardRule>> = _gmailCardRules.asStateFlow()
 
     private val _weeklyAutoBackupEnabled = MutableStateFlow(prefs.getBoolean(KEY_WEEKLY_AUTO_BACKUP, true))
     val weeklyAutoBackupEnabled: StateFlow<Boolean> = _weeklyAutoBackupEnabled.asStateFlow()
@@ -148,6 +166,105 @@ class SecurityPreferences @Inject constructor(
     fun setSmsConsentGranted(granted: Boolean) {
         prefs.edit().putBoolean(KEY_SMS_CONSENT, granted).apply()
         _smsConsentGranted.value = granted
+    }
+
+    fun setSmsAutoAddVerified(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SMS_AUTO_ADD, enabled).apply()
+        _smsAutoAddVerified.value = enabled
+    }
+
+    fun getLastSmsScanTimestamp(): Long = prefs.getLong(KEY_LAST_SMS_SCAN_TS, 0L)
+
+    fun setLastSmsScanTimestamp(ts: Long) {
+        prefs.edit().putLong(KEY_LAST_SMS_SCAN_TS, ts).apply()
+    }
+
+    fun setGmailAutoImportEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_GMAIL_AUTO_IMPORT, enabled).apply()
+        _gmailAutoImportEnabled.value = enabled
+    }
+
+    fun saveGmailCredentials(email: String, appPassword: String) {
+        val editor = prefs.edit().putString(KEY_GMAIL_EMAIL, email.trim())
+        if (appPassword.isNotBlank()) {
+            editor.putString(KEY_GMAIL_APP_PASSWORD, cryptoManager.encrypt(appPassword.replace(" ", "").trim()))
+        }
+        editor.apply()
+    }
+
+    fun clearGmailCredentials() {
+        prefs.edit()
+            .remove(KEY_GMAIL_EMAIL)
+            .remove(KEY_GMAIL_APP_PASSWORD)
+            .putBoolean(KEY_GMAIL_AUTO_IMPORT, false)
+            .apply()
+        _gmailAutoImportEnabled.value = false
+    }
+
+    fun getGmailEmail(): String = prefs.getString(KEY_GMAIL_EMAIL, "").orEmpty()
+
+    fun getGmailAppPassword(): String {
+        val enc = prefs.getString(KEY_GMAIL_APP_PASSWORD, "").orEmpty()
+        return if (enc.isBlank()) "" else cryptoManager.decrypt(enc)
+    }
+
+    fun hasGmailCredentials(): Boolean = getGmailEmail().isNotBlank() && getGmailAppPassword().isNotBlank()
+
+    fun getLastGmailSyncTimestamp(): Long = prefs.getLong(KEY_LAST_GMAIL_SYNC_TS, 0L)
+
+    fun setLastGmailSyncTimestamp(ts: Long) {
+        prefs.edit().putLong(KEY_LAST_GMAIL_SYNC_TS, ts).apply()
+    }
+
+    fun getProcessedGmailMessageIds(): Set<String> =
+        prefs.getStringSet(KEY_PROCESSED_GMAIL_IDS, emptySet())?.toSet() ?: emptySet()
+
+    fun markGmailMessageProcessed(msgKey: String) {
+        val current = getProcessedGmailMessageIds().toMutableSet()
+        current.add(msgKey)
+        // Bound stored keys cleanly
+        val trimmed = if (current.size > 400) current.toList().takeLast(300).toSet() else current
+        prefs.edit().putStringSet(KEY_PROCESSED_GMAIL_IDS, trimmed).apply()
+    }
+
+    fun upsertGmailCardRule(cardId: String, senderKeyword: String, plainPdfPassword: String?, enabled: Boolean) {
+        val existing = _gmailCardRules.value.firstOrNull { it.cardId == cardId }
+        val encPwd = when {
+            plainPdfPassword == null -> existing?.encryptedPdfPassword.orEmpty()
+            plainPdfPassword.isBlank() -> ""
+            else -> cryptoManager.encrypt(plainPdfPassword)
+        }
+        val updatedRule = GmailCardRule(
+            cardId = cardId,
+            senderKeyword = senderKeyword.trim(),
+            encryptedPdfPassword = encPwd,
+            enabled = enabled,
+            lastImportedMonth = existing?.lastImportedMonth.orEmpty()
+        )
+        val updatedList = _gmailCardRules.value.filterNot { it.cardId == cardId } + updatedRule
+        saveGmailCardRules(updatedList)
+    }
+
+    fun markGmailCardImportedMonth(cardId: String, yearMonth: String) {
+        val updatedList = _gmailCardRules.value.map { rule ->
+            if (rule.cardId == cardId) rule.copy(lastImportedMonth = yearMonth) else rule
+        }
+        saveGmailCardRules(updatedList)
+    }
+
+    fun decryptCardPdfPassword(rule: GmailCardRule): String? {
+        if (rule.encryptedPdfPassword.isBlank()) return null
+        return cryptoManager.decrypt(rule.encryptedPdfPassword).takeIf { it.isNotBlank() }
+    }
+
+    private fun saveGmailCardRules(rules: List<GmailCardRule>) {
+        prefs.edit().putString(KEY_GMAIL_CARD_RULES_JSON, Json.encodeToString(rules)).apply()
+        _gmailCardRules.value = rules
+    }
+
+    private fun readGmailCardRules(): List<GmailCardRule> {
+        val raw = prefs.getString(KEY_GMAIL_CARD_RULES_JSON, null) ?: return emptyList()
+        return runCatching { Json.decodeFromString<List<GmailCardRule>>(raw) }.getOrDefault(emptyList())
     }
 
     fun getEnabledSmsSenders(): Set<String> =
@@ -286,13 +403,24 @@ class SecurityPreferences @Inject constructor(
         prefs.edit().putBoolean(KEY_DEMO_LOADED, loaded).apply()
     }
 
+    fun getDemoBudgetId(): String = prefs.getString(KEY_DEMO_BUDGET_ID, "").orEmpty()
+
+    fun setDemoBudgetId(id: String?) {
+        val e = prefs.edit()
+        if (id.isNullOrBlank()) e.remove(KEY_DEMO_BUDGET_ID) else e.putString(KEY_DEMO_BUDGET_ID, id)
+        e.apply()
+    }
+
     fun clearAllPreferences() {
         prefs.edit().clear().apply()
         _themeMode.value = AppThemeMode.SYSTEM
         _isAppLockEnabled.value = false
         _isBiometricEnabled.value = false
         _smsConsentGranted.value = false
+        _smsAutoAddVerified.value = true
         _smsSenderRules.value = DEFAULT_SMS_SENDER_RULES
+        _gmailAutoImportEnabled.value = false
+        _gmailCardRules.value = emptyList()
         _weeklyAutoBackupEnabled.value = true
         _lastBackupTimestamp.value = 0L
         _autoLockMinutes.value = 1
@@ -317,7 +445,15 @@ class SecurityPreferences @Inject constructor(
         private const val KEY_AUTO_LOCK_MIN = "auto_lock_minutes"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_SMS_CONSENT = "sms_consent"
+        private const val KEY_SMS_AUTO_ADD = "sms_auto_add_verified"
+        private const val KEY_LAST_SMS_SCAN_TS = "last_sms_scan_ts"
         private const val KEY_SMS_SENDERS_JSON = "sms_senders_json"
+        private const val KEY_GMAIL_AUTO_IMPORT = "gmail_auto_import_enabled"
+        private const val KEY_GMAIL_EMAIL = "gmail_email"
+        private const val KEY_GMAIL_APP_PASSWORD = "gmail_app_password"
+        private const val KEY_LAST_GMAIL_SYNC_TS = "last_gmail_sync_ts"
+        private const val KEY_PROCESSED_GMAIL_IDS = "processed_gmail_ids"
+        private const val KEY_GMAIL_CARD_RULES_JSON = "gmail_card_rules_json"
         private const val KEY_WEEKLY_AUTO_BACKUP = "weekly_auto_backup_enabled"
         private const val KEY_LAST_BACKUP_TS = "last_backup_ts"
         private const val KEY_LAST_BG_TS = "last_bg_ts"
@@ -331,5 +467,6 @@ class SecurityPreferences @Inject constructor(
         private const val KEY_LAST_SYNC_TS = "last_sync_ts"
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_DEMO_LOADED = "demo_loaded"
+        private const val KEY_DEMO_BUDGET_ID = "demo_budget_id"
     }
 }

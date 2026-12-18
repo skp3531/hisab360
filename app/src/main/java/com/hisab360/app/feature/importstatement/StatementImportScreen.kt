@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -26,12 +27,14 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,10 +63,20 @@ import com.hisab360.app.domain.accounting.DuplicateConfidence
 @Composable
 fun StatementImportScreen(
     onBack: () -> Unit,
+    initialUri: android.net.Uri? = null,
+    onConsumeInitialUri: () -> Unit = {},
+    onOpenGmailSync: () -> Unit = {},
     viewModel: StatementImportViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    LaunchedEffect(initialUri) {
+        if (initialUri != null) {
+            viewModel.loadFileFromUri(context, initialUri)
+            onConsumeInitialUri()
+        }
+    }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -129,6 +142,14 @@ fun StatementImportScreen(
                             Icon(Icons.Outlined.UploadFile, contentDescription = null)
                             Spacer(Modifier.height(4.dp))
                             Text(" Choose CSV, XLSX, or Text PDF")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenGmailSync,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.MarkEmailRead, contentDescription = null)
+                            Spacer(Modifier.height(4.dp))
+                            Text(" Auto-Import Card Statements from Gmail")
                         }
                     }
                 }

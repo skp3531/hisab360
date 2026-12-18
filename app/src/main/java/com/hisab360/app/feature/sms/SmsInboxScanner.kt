@@ -23,8 +23,11 @@ import javax.inject.Singleton
 data class SmsScanResult(
     val scannedCount: Int,
     val importedForReviewCount: Int,
-    val skippedDuplicatesCount: Int
-)
+    val skippedDuplicatesCount: Int,
+    val autoAddedCount: Int = 0
+) {
+    val totalAddedCount: Int get() = autoAddedCount + importedForReviewCount
+}
 
 @Singleton
 class SmsInboxScanner @Inject constructor(
@@ -46,17 +49,18 @@ class SmsInboxScanner @Inject constructor(
 
     suspend fun scanRecentBankSms(daysBack: Int = 30): SmsScanResult = withContext(Dispatchers.IO) {
         if (!prefs.smsConsentGranted.value || !hasSmsPermission()) {
-            return@withContext SmsScanResult(0, 0, 0)
+            return@withContext SmsScanResult(0, 0, 0, 0)
         }
         ledgerRepository.ensureBootstrapped()
         val userId = ledgerRepository.activeUserId()
         val accounts = db.accountDao().getAllOnce(userId)
         val cards = db.creditCardDao().getCardsOnce(userId)
-        if (accounts.isEmpty() && cards.isEmpty()) return@withContext SmsScanResult(0, 0, 0)
+        if (accounts.isEmpty() && cards.isEmpty()) return@withContext SmsScanResult(0, 0, 0, 0)
 
         val cutoff = DateTimeUtils.nowEpochMillis() - daysBack.toLong() * 86_400_000L
         var scanned = 0
-        var imported = 0
+        var importedForReview = 0
+        var autoAdded = 0
         var skippedDuplicates = 0
 
         val cursor = context.contentResolver.query(
@@ -120,6 +124,16 @@ class SmsInboxScanner @Inject constructor(
                     continue
                 }
 
+                val targetStatus = if (
+                    prefs.smsAutoAddVerified.value &&
+                    !parsed.isAmbiguous &&
+                    assessment.confidence == DuplicateConfidence.NONE
+                ) {
+                    VerificationStatus.VERIFIED
+                } else {
+                    VerificationStatus.PENDING_REVIEW
+                }
+
                 ledgerRepository.recordTransaction(
                     type = if (matchedCard != null) TransactionType.CREDIT_CARD_PURCHASE else parsed.transactionType,
                     amountPaise = parsed.amountPaise,
@@ -128,18 +142,19 @@ class SmsInboxScanner @Inject constructor(
                     creditCardId = matchedCard?.id,
                     categoryName = parsed.suggestedCategory,
                     merchant = parsed.merchant,
-                    description = "Detected from ${parsed.bankHint} SMS",
+                    description = "Auto-detected from ${parsed.bankHint} SMS",
                     effectiveAtMillis = ts,
                     paymentMethod = parsed.paymentMethod,
                     referenceNumber = parsed.referenceNumber,
                     captureSource = CaptureSource.SMS,
-                    verificationStatus = VerificationStatus.PENDING_REVIEW,
+                    verificationStatus = targetStatus,
                     sourceFingerprint = fingerprint,
                     rawSnippetRedacted = parsed.redactedSnippet
                 )
-                imported++
+                if (targetStatus == VerificationStatus.VERIFIED) autoAdded++ else importedForReview++
             }
         }
-        SmsScanResult(scanned, imported, skippedDuplicates)
+        prefs.setLastSmsScanTimestamp(DateTimeUtils.nowEpochMillis())
+        SmsScanResult(scanned, importedForReview, skippedDuplicates, autoAdded)
     }
 }

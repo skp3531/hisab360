@@ -378,6 +378,88 @@ class DoubleEntryAccountingEngine @Inject constructor(
         )
     }
 
+    suspend fun deleteAccount(
+        userId: String,
+        deviceId: String,
+        accountId: String,
+        reason: String = "User deleted account"
+    ) {
+        val now = DateTimeUtils.nowEpochMillis()
+        db.withTransaction {
+            val acc = accountDao.getById(accountId) ?: return@withTransaction
+
+            // Soft-delete all active transactions linked to this account so other accounts/cards and trial balance stay exact
+            val linkedTxns = transactionDao.getAllOnce(userId).filter {
+                it.sourceAccountId == accountId || it.destinationAccountId == accountId
+            }
+            for (txn in linkedTxns) {
+                val stillActive = transactionDao.getById(txn.id) != null
+                if (stillActive) {
+                    if (txn.verificationStatus != VerificationStatus.REVERSED && txn.reversedTransactionId == null) {
+                        applyEntityBalanceUpdates(txn, sign = -1L, now = now)
+                    }
+                    softDeleteSingleTransactionAndLedger(userId, txn, now)
+                    if (txn.verificationStatus == VerificationStatus.REVERSED) {
+                        transactionDao.getReversalsForTransaction(userId, txn.id).forEach { rev ->
+                            softDeleteSingleTransactionAndLedger(userId, rev, now)
+                        }
+                    }
+                }
+            }
+
+            // Soft-delete balanced opening journal entry for this account
+            ledgerDao.getEntryByIdempotencyKey(userId, "opening:$accountId")?.let { entry ->
+                if (entry.deletedAt == null) {
+                    ledgerDao.softDeleteLinesForEntry(entry.id, now)
+                    ledgerDao.softDeleteEntryById(entry.id, now)
+                    syncDao.upsert(
+                        SyncOperationEntity(
+                            id = UuidProvider.newUuid(),
+                            userId = userId,
+                            entityType = "journal_entries",
+                            entityId = entry.id,
+                            opType = SyncOpType.SOFT_DELETE,
+                            payloadJson = buildJsonObject {
+                                put("id", entry.id)
+                                put("user_id", entry.userId)
+                                put("transaction_id", entry.transactionId)
+                                put("idempotency_key", entry.idempotencyKey)
+                                put("entry_date", entry.entryDate)
+                                put("timezone", entry.timezone)
+                                put("description", entry.description)
+                                put("is_reversal", entry.isReversal)
+                                put("reverses_entry_id", entry.reversesEntryId)
+                                put("total_debits_paise", entry.totalDebitsPaise)
+                                put("total_credits_paise", entry.totalCreditsPaise)
+                                put("created_at", entry.createdAt)
+                                put("updated_at", now)
+                                put("deleted_at", now)
+                            }.toString(),
+                            baseVersion = 1L,
+                            createdAt = now,
+                            updatedAt = now
+                        )
+                    )
+                }
+            }
+
+            db.paymentAppDao().softDeleteLinksForAccount(accountId, now)
+            accountDao.softDelete(accountId, now)
+            auditDao.insert(
+                AuditEventEntity(
+                    id = UuidProvider.newUuid(),
+                    userId = userId,
+                    entityType = "account",
+                    entityId = acc.id,
+                    action = "DELETED",
+                    summary = "Deleted account ${acc.name}: $reason",
+                    deviceId = deviceId,
+                    createdAt = now
+                )
+            )
+        }
+    }
+
     suspend fun postCardEmiConversion(
         userId: String,
         deviceId: String,

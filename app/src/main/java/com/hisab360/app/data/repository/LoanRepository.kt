@@ -239,6 +239,12 @@ class LoanRepository @Inject constructor(
         }
     }
 
+    suspend fun deleteLoan(loanId: String) {
+        val now = DateTimeUtils.nowEpochMillis()
+        loanDao.softDeleteInstallmentsForLoan(loanId, now)
+        loanDao.softDeleteLoan(loanId, now)
+    }
+
     private suspend fun recomputeRemainingSchedule(
         loan: LoanEntity,
         remainingPrincipalPaise: Long,

@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.CreditCard
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -56,7 +57,9 @@ import com.hisab360.app.core.database.entity.CreditCardEntity
 import com.hisab360.app.core.database.entity.PaymentAppEntity
 import com.hisab360.app.core.designsystem.AccountCard
 import com.hisab360.app.core.designsystem.AppHeader
+import com.hisab360.app.core.designsystem.ConfirmationDialog
 import com.hisab360.app.core.designsystem.EmptyStateView
+import com.hisab360.app.core.designsystem.FilterChipsRow
 import com.hisab360.app.core.designsystem.HisabCard
 import com.hisab360.app.core.designsystem.HisabTheme
 import com.hisab360.app.core.designsystem.SectionHeader
@@ -78,6 +81,10 @@ fun AccountsScreen(
     var cardEmiTarget by remember { mutableStateOf<CreditCardEntity?>(null) }
     var cardStatementTarget by remember { mutableStateOf<CreditCardEntity?>(null) }
     var linkUpiTarget by remember { mutableStateOf<PaymentAppEntity?>(null) }
+    var deleteAccountTarget by remember { mutableStateOf<AccountEntity?>(null) }
+    var deleteUpiTarget by remember { mutableStateOf<PaymentAppEntity?>(null) }
+    var deleteCardTarget by remember { mutableStateOf<CreditCardEntity?>(null) }
+    var selectedSection by remember { mutableStateOf("All") }
 
     val bankAccounts = remember(state.accounts) {
         state.accounts.filter { it.type != AccountType.CASH && it.type != AccountType.WALLET }
@@ -136,7 +143,17 @@ fun AccountsScreen(
             )
         }
 
+        item {
+            FilterChipsRow(
+                items = listOf("All", "Banks", "Cash", "UPI", "Cards"),
+                selectedItem = selectedSection,
+                labelOf = { it },
+                onSelect = { selectedSection = it }
+            )
+        }
+
         // Section 1: Bank Accounts
+        if (selectedSection == "All" || selectedSection == "Banks") {
         item {
             SectionHeader(
                 title = "Bank Accounts",
@@ -168,12 +185,15 @@ fun AccountsScreen(
                     includeInNetWorth = acc.includeInTotalBalance,
                     onReconcile = { reconcileTarget = acc },
                     onToggleIncludeInNetWorth = { viewModel.toggleIncludeInNetWorth(acc) },
-                    onToggleArchive = { viewModel.toggleArchiveAccount(acc) }
+                    onToggleArchive = { viewModel.toggleArchiveAccount(acc) },
+                    onDelete = { deleteAccountTarget = acc }
                 )
             }
         }
+        }
 
         // Section 2: Cash & Wallets
+        if (selectedSection == "All" || selectedSection == "Cash") {
         item {
             SectionHeader(
                 title = "Cash & Wallets",
@@ -204,12 +224,15 @@ fun AccountsScreen(
                     includeInNetWorth = wallet.includeInTotalBalance,
                     onReconcile = { reconcileTarget = wallet },
                     onToggleIncludeInNetWorth = { viewModel.toggleIncludeInNetWorth(wallet) },
-                    onToggleArchive = { viewModel.toggleArchiveAccount(wallet) }
+                    onToggleArchive = { viewModel.toggleArchiveAccount(wallet) },
+                    onDelete = { deleteAccountTarget = wallet }
                 )
             }
         }
+        }
 
         // Section 3: UPI Apps
+        if (selectedSection == "All" || selectedSection == "UPI") {
         item {
             SectionHeader(
                 title = "UPI Apps",
@@ -267,15 +290,26 @@ fun AccountsScreen(
                                 Text(app.upiHandle, style = MaterialTheme.typography.bodySmall, color = HisabTheme.colors.textSecondary)
                             }
                         }
-                        TextButton(onClick = { linkUpiTarget = app }) {
-                            Text(if (linkedAccountIds.isEmpty()) "Link Bank" else "Change")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { linkUpiTarget = app }) {
+                                Text(if (linkedAccountIds.isEmpty()) "Link Bank" else "Change")
+                            }
+                            androidx.compose.material3.IconButton(onClick = { deleteUpiTarget = app }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Delete ${app.displayName}",
+                                    tint = HisabTheme.colors.expense
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+        }
 
         // Section 4: Credit Cards
+        if (selectedSection == "All" || selectedSection == "Cards") {
         item {
             SectionHeader(
                 title = "Credit Cards",
@@ -350,16 +384,25 @@ fun AccountsScreen(
                             Text(
                                 "Limit ${MoneyFormatter.formatInr(card.creditLimitPaise, showPaise = false)} ($utilPct% used)",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = HisabTheme.colors.textSecondary
+                                color = HisabTheme.colors.textSecondary,
+                                modifier = Modifier.weight(1f)
                             )
-                            Row {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 TextButton(onClick = { cardStatementTarget = card }) { Text("Statement") }
                                 TextButton(onClick = { cardEmiTarget = card }) { Text("EMI") }
+                                androidx.compose.material3.IconButton(onClick = { deleteCardTarget = card }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Delete ${card.nickname}",
+                                        tint = HisabTheme.colors.expense
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+        }
         }
     }
 
@@ -640,6 +683,48 @@ fun AccountsScreen(
                 ) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { cardStatementTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    deleteAccountTarget?.let { acc ->
+        ConfirmationDialog(
+            title = "Delete '${acc.name}'?",
+            message = "This permanently removes '${acc.name}' and its linked ledger transactions while keeping Debits = Credits balanced and syncing deletion to cloud.",
+            confirmLabel = "Delete Account",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.deleteAccount(acc)
+                deleteAccountTarget = null
+            },
+            onDismiss = { deleteAccountTarget = null }
+        )
+    }
+
+    deleteUpiTarget?.let { app ->
+        ConfirmationDialog(
+            title = "Remove '${app.displayName}'?",
+            message = "This unlinks and removes this UPI app without deleting your bank account or past transactions.",
+            confirmLabel = "Remove",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.deletePaymentApp(app)
+                deleteUpiTarget = null
+            },
+            onDismiss = { deleteUpiTarget = null }
+        )
+    }
+
+    deleteCardTarget?.let { card ->
+        ConfirmationDialog(
+            title = "Delete '${card.nickname}'?",
+            message = "This permanently removes this credit card and its card transactions while keeping your ledger balanced.",
+            confirmLabel = "Delete Card",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.deleteCreditCard(card)
+                deleteCardTarget = null
+            },
+            onDismiss = { deleteCardTarget = null }
         )
     }
 }

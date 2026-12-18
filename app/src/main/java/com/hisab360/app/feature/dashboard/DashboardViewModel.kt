@@ -12,6 +12,8 @@ import com.hisab360.app.core.database.entity.LoanInstallmentEntity
 import com.hisab360.app.core.database.entity.PaymentAppEntity
 import com.hisab360.app.core.database.entity.TransactionEntity
 import com.hisab360.app.core.network.NetworkMonitor
+import com.hisab360.app.core.security.SecurityPreferences
+import com.hisab360.app.core.sync.AutoSyncManager
 import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.data.repository.CreditCardRepository
 import com.hisab360.app.data.repository.DashboardSummary
@@ -23,7 +25,9 @@ import com.hisab360.app.domain.validation.ValidationResult
 import com.hisab360.app.core.database.PaymentMethod
 import com.hisab360.app.core.database.TransactionType
 import com.hisab360.app.core.database.VerificationStatus
+import com.hisab360.app.feature.gmail.GmailStatementImporter
 import com.hisab360.app.feature.reports.CategorySpendItem
+import com.hisab360.app.feature.sms.SmsInboxScanner
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,6 +66,10 @@ class DashboardViewModel @Inject constructor(
     private val loanRepository: LoanRepository,
     private val cardRepository: CreditCardRepository,
     private val recurringRepository: RecurringRepository,
+    private val smsInboxScanner: SmsInboxScanner,
+    private val gmailImporter: GmailStatementImporter,
+    private val autoSyncManager: AutoSyncManager,
+    private val prefs: SecurityPreferences,
     networkMonitor: NetworkMonitor
 ) : ViewModel() {
 
@@ -69,14 +77,34 @@ class DashboardViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching {
                 ledgerRepository.ensureBootstrapped()
-                recurringRepository.processDueRecurringTransactions()
-            }.onSuccess { posted ->
-                if (posted > 0) {
-                    feedbackMessage.value = if (posted == 1) {
-                        "1 recurring entry auto-posted to ledger"
-                    } else {
-                        "$posted recurring entries auto-posted to ledger"
+                val notes = mutableListOf<String>()
+
+                val recurringPosted = recurringRepository.processDueRecurringTransactions()
+                if (recurringPosted > 0) {
+                    notes += if (recurringPosted == 1) "1 recurring entry auto-posted" else "$recurringPosted recurring entries auto-posted"
+                }
+
+                if (prefs.smsConsentGranted.value && smsInboxScanner.hasSmsPermission()) {
+                    val smsRes = smsInboxScanner.scanRecentBankSms(daysBack = 7)
+                    if (smsRes.autoAddedCount > 0) {
+                        notes += "${smsRes.autoAddedCount} SMS txn(s) auto-added"
+                    } else if (smsRes.importedForReviewCount > 0) {
+                        notes += "${smsRes.importedForReviewCount} SMS awaiting review"
                     }
+                }
+
+                val nowMs = DateTimeUtils.nowEpochMillis()
+                val gmailStale = nowMs - prefs.getLastGmailSyncTimestamp() >= 12L * 3600_000L
+                if (prefs.gmailAutoImportEnabled.value && prefs.hasGmailCredentials() && gmailStale && networkMonitor.isOnline.value) {
+                    val gmailRes = gmailImporter.syncMonthlyStatementsNow()
+                    if (gmailRes.statementsImported > 0) {
+                        notes += "${gmailRes.statementsImported} Gmail card statement(s) imported"
+                    }
+                }
+
+                autoSyncManager.triggerImmediateSyncIfSignedIn()
+                if (notes.isNotEmpty()) {
+                    feedbackMessage.value = notes.joinToString(" • ")
                 }
             }
         }

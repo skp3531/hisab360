@@ -4,17 +4,29 @@ import androidx.room.withTransaction
 import com.hisab360.app.core.database.AccountStatus
 import com.hisab360.app.core.database.AccountType
 import com.hisab360.app.core.database.CaptureSource
+import com.hisab360.app.core.database.CardStatus
 import com.hisab360.app.core.database.CategoryKind
 import com.hisab360.app.core.database.HisabDatabase
+import com.hisab360.app.core.database.InterestRateType
+import com.hisab360.app.core.database.LoanStatus
+import com.hisab360.app.core.database.LoanType
 import com.hisab360.app.core.database.PaymentMethod
+import com.hisab360.app.core.database.RecurrenceFrequency
 import com.hisab360.app.core.database.SyncState
 import com.hisab360.app.core.database.TransactionType
 import com.hisab360.app.core.database.UpiProviderType
 import com.hisab360.app.core.database.VerificationStatus
 import com.hisab360.app.core.database.entity.AccountEntity
 import com.hisab360.app.core.database.entity.AccountPaymentAppEntity
+import com.hisab360.app.core.database.entity.BudgetCategoryEntity
+import com.hisab360.app.core.database.entity.BudgetEntity
+import com.hisab360.app.core.database.entity.CardStatementEntity
+import com.hisab360.app.core.database.entity.CardTransactionEntity
 import com.hisab360.app.core.database.entity.CategoryEntity
+import com.hisab360.app.core.database.entity.CreditCardEntity
+import com.hisab360.app.core.database.entity.LoanEntity
 import com.hisab360.app.core.database.entity.PaymentAppEntity
+import com.hisab360.app.core.database.entity.RecurringTransactionEntity
 import com.hisab360.app.core.database.entity.TransactionEntity
 import com.hisab360.app.core.database.entity.TransactionSourceEntity
 import com.hisab360.app.core.database.entity.UserEntity
@@ -23,6 +35,7 @@ import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.core.utilities.UuidProvider
 import com.hisab360.app.domain.accounting.DoubleEntryAccountingEngine
 import com.hisab360.app.domain.accounting.DuplicateDetector
+import com.hisab360.app.domain.accounting.LoanEmiCalculator
 import com.hisab360.app.domain.accounting.PostingRequest
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -357,6 +370,21 @@ class LedgerRepository @Inject constructor(
         )
     }
 
+    suspend fun deleteAccount(accountId: String, reason: String = "User deleted account") {
+        accountingEngine.deleteAccount(
+            userId = activeUserId(),
+            deviceId = deviceId(),
+            accountId = accountId,
+            reason = reason
+        )
+    }
+
+    suspend fun deletePaymentApp(paymentAppId: String) {
+        val now = DateTimeUtils.nowEpochMillis()
+        paymentAppDao.softDeleteLinksForApp(paymentAppId, now)
+        paymentAppDao.softDeleteApp(paymentAppId, now)
+    }
+
     suspend fun reconcileAccount(accountId: String, actualStatementBalancePaise: Long) {
         val existing = accountDao.getById(accountId) ?: return
         val now = DateTimeUtils.nowEpochMillis()
@@ -678,6 +706,170 @@ class LedgerRepository @Inject constructor(
             paymentMethod = PaymentMethod.BANK_TRANSFER,
             isDemoData = true
         )
+
+        // Demo Credit Card + Card Purchase + Monthly Statement
+        val card = CreditCardEntity(
+            id = UuidProvider.newUuid(),
+            userId = userId,
+            bankName = "HDFC Bank",
+            nickname = "HDFC Millennia (Demo)",
+            maskedNumber = DateTimeUtils.maskAccountNumber("7742"),
+            creditLimitPaise = 15_000_000L, // ₹1,50,000
+            outstandingPaise = 0L,
+            billingCycleDay = 15,
+            dueDayOfMonth = 5,
+            status = CardStatus.ACTIVE,
+            createdAt = now,
+            updatedAt = now,
+            syncState = SyncState.PENDING
+        )
+        cardDao.upsertCard(card)
+        val cardPurchaseTxn = recordTransaction(
+            type = TransactionType.CREDIT_CARD_PURCHASE,
+            amountPaise = 249_900L, // ₹2,499
+            creditCardId = card.id,
+            categoryName = "Shopping",
+            merchant = "Amazon India",
+            description = "Online electronics order (Demo)",
+            effectiveAtMillis = now - 2L * 86400_000L,
+            paymentMethod = PaymentMethod.CREDIT_CARD,
+            isDemoData = true
+        )
+        cardDao.insertCardTransaction(
+            CardTransactionEntity(
+                id = UuidProvider.newUuid(),
+                userId = userId,
+                creditCardId = card.id,
+                transactionId = cardPurchaseTxn.id,
+                amountPaise = 249_900L,
+                isRefund = false,
+                merchant = "Amazon India",
+                transactionDateEpochMillis = now - 2L * 86400_000L,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        val todayDate = DateTimeUtils.todayIst()
+        val stmtDate = todayDate.withDayOfMonth(15.coerceAtMost(todayDate.lengthOfMonth()))
+        val dueDate = todayDate.plusMonths(1).withDayOfMonth(5)
+        cardDao.upsertStatement(
+            CardStatementEntity(
+                id = UuidProvider.newUuid(),
+                userId = userId,
+                creditCardId = card.id,
+                cycleStartEpochMillis = DateTimeUtils.toStartOfDayEpochMillis(stmtDate.minusMonths(1).plusDays(1)),
+                cycleEndEpochMillis = DateTimeUtils.toEndOfDayEpochMillis(stmtDate),
+                statementDateEpochMillis = DateTimeUtils.toStartOfDayEpochMillis(stmtDate),
+                dueDateEpochMillis = DateTimeUtils.toStartOfDayEpochMillis(dueDate),
+                totalDuePaise = 249_900L,
+                minimumDuePaise = 25_000L,
+                paidAmountPaise = 0L,
+                isReconciled = false,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+
+        // Demo Loan + EMI schedule
+        val demoLoanId = UuidProvider.newUuid()
+        val loanPrincipal = 40_000_000L // ₹4,00,000
+        val loanEmi = LoanEmiCalculator.calculateMonthlyEmiPaise(
+            principalPaise = loanPrincipal,
+            annualRateBps = 925,
+            tenureMonths = 24,
+            rateType = InterestRateType.REDUCING_BALANCE
+        )
+        val demoLoan = LoanEntity(
+            id = demoLoanId,
+            userId = userId,
+            name = "Car Loan (Demo)",
+            lenderName = "Axis Bank",
+            referenceNumber = "DEMO-LN-01",
+            loanType = LoanType.VEHICLE,
+            linkedBankAccountId = hdfc.id,
+            originalPrincipalPaise = loanPrincipal,
+            outstandingPrincipalPaise = loanPrincipal,
+            interestRateBps = 925,
+            rateType = InterestRateType.REDUCING_BALANCE,
+            startDateEpochMillis = DateTimeUtils.toStartOfDayEpochMillis(todayDate.minusDays(10)),
+            tenureMonths = 24,
+            emiAmountPaise = loanEmi,
+            dueDayOfMonth = 5,
+            status = LoanStatus.ACTIVE,
+            createdAt = now,
+            updatedAt = now,
+            syncState = SyncState.PENDING
+        )
+        val loanSchedule = LoanEmiCalculator.generateSchedule(
+            userId = userId,
+            loanId = demoLoanId,
+            principalPaise = loanPrincipal,
+            annualRateBps = 925,
+            tenureMonths = 24,
+            rateType = InterestRateType.REDUCING_BALANCE,
+            startDate = todayDate.minusDays(10),
+            dueDayOfMonth = 5,
+            overrideEmiPaise = loanEmi,
+            nowMillis = now
+        )
+        loanDao.saveLoanWithSchedule(demoLoan, loanSchedule)
+
+        // Demo Recurring Rule
+        val nextMonthDate = YearMonth.from(todayDate).plusMonths(1).atDay(1)
+        db.recurringDao().upsert(
+            RecurringTransactionEntity(
+                id = UuidProvider.newUuid(),
+                userId = userId,
+                title = "House Rent (Demo)",
+                type = TransactionType.EXPENSE,
+                amountPaise = 1_800_000L, // ₹18,000
+                sourceAccountId = hdfc.id,
+                categoryName = "Rent",
+                paymentMethod = PaymentMethod.BANK_TRANSFER,
+                frequency = RecurrenceFrequency.MONTHLY,
+                nextDueDateEpochMillis = DateTimeUtils.toStartOfDayEpochMillis(nextMonthDate),
+                autoPost = true,
+                isActive = true,
+                createdAt = now,
+                updatedAt = now,
+                syncState = SyncState.PENDING
+            )
+        )
+
+        // Demo Budget (only if current month has no user budget)
+        val currentYmKey = DateTimeUtils.currentYearMonthIst().toString()
+        val budgetDao = db.budgetDao()
+        if (budgetDao.getBudgetForMonthOnce(userId, currentYmKey) == null) {
+            val demoBudgetId = UuidProvider.newUuid()
+            budgetDao.upsertBudget(
+                BudgetEntity(
+                    id = demoBudgetId,
+                    userId = userId,
+                    yearMonth = currentYmKey,
+                    overallLimitPaise = 3_500_000L, // ₹35,000
+                    alertThresholdPercent = 80,
+                    isRecurring = true,
+                    createdAt = now,
+                    updatedAt = now,
+                    syncState = SyncState.PENDING
+                )
+            )
+            listOf("Groceries" to 800_000L, "Food" to 600_000L, "Shopping" to 700_000L).forEach { (catName, lim) ->
+                budgetDao.upsertBudgetCategory(
+                    BudgetCategoryEntity(
+                        id = UuidProvider.newUuid(),
+                        userId = userId,
+                        budgetId = demoBudgetId,
+                        categoryName = catName,
+                        limitPaise = lim,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+            }
+            prefs.setDemoBudgetId(demoBudgetId)
+        }
+
         prefs.setDemoDataLoaded(true)
     }
 
@@ -689,30 +881,47 @@ class LedgerRepository @Inject constructor(
             runCatching { deleteTransaction(txn.id, "Removed demo data") }
         }
         accountDao.getAllOnce(userId)
-            .filter { it.name.endsWith("(Demo)") }
+            .filter { it.name.contains("(Demo)", ignoreCase = true) }
             .forEach { acc ->
-                accountDao.upsert(
-                    acc.copy(
-                        status = AccountStatus.ARCHIVED,
-                        includeInTotalBalance = false,
-                        deletedAt = now,
-                        updatedAt = now,
-                        syncState = SyncState.PENDING
-                    )
-                )
+                runCatching { deleteAccount(acc.id, "Removed demo data") }
             }
         paymentAppDao.getAppsOnce(userId)
-            .filter { it.displayName.endsWith("(Demo)") }
+            .filter { it.displayName.contains("(Demo)", ignoreCase = true) }
             .forEach { app ->
-                paymentAppDao.upsertApp(
-                    app.copy(
-                        isActive = false,
-                        deletedAt = now,
-                        updatedAt = now,
-                        syncState = SyncState.PENDING
-                    )
+                deletePaymentApp(app.id)
+            }
+        cardDao.getCardsOnce(userId)
+            .filter { it.nickname.contains("(Demo)", ignoreCase = true) || it.bankName.contains("(Demo)", ignoreCase = true) }
+            .forEach { card ->
+                cardDao.softDeleteStatementsForCard(card.id, now)
+                cardDao.softDeleteCardTransactionsForCard(card.id, now)
+                cardDao.softDeleteCard(card.id, now)
+            }
+        loanDao.getLoansOnce(userId)
+            .filter { it.name.contains("(Demo)", ignoreCase = true) || it.referenceNumber.startsWith("DEMO-") }
+            .forEach { loan ->
+                loanDao.softDeleteInstallmentsForLoan(loan.id, now)
+                loanDao.softDeleteLoan(loan.id, now)
+            }
+        db.recurringDao().getAllOnce(userId)
+            .filter { it.title.contains("(Demo)", ignoreCase = true) }
+            .forEach { rec ->
+                db.recurringDao().upsert(
+                    rec.copy(isActive = false, deletedAt = now, updatedAt = now, syncState = SyncState.PENDING)
                 )
             }
+        val demoBudgetId = prefs.getDemoBudgetId()
+        if (demoBudgetId.isNotBlank()) {
+            db.openHelper.writableDatabase.execSQL(
+                "UPDATE budget_categories SET deletedAt = ?, updatedAt = ? WHERE budgetId = ? AND deletedAt IS NULL",
+                arrayOf<Any>(now, now, demoBudgetId)
+            )
+            db.openHelper.writableDatabase.execSQL(
+                "UPDATE budgets SET deletedAt = ?, updatedAt = ?, syncState = 'PENDING' WHERE id = ? AND deletedAt IS NULL",
+                arrayOf<Any>(now, now, demoBudgetId)
+            )
+            prefs.setDemoBudgetId(null)
+        }
         prefs.setDemoDataLoaded(false)
     }
 }

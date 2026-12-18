@@ -31,9 +31,9 @@ import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EventRepeat
-import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.ManageAccounts
+import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material.icons.outlined.Security
@@ -97,15 +97,15 @@ fun MoreScreen(
     onOpenAccounts: () -> Unit,
     onOpenReports: () -> Unit,
     onOpenImport: () -> Unit,
-    onOpenCloudSync: () -> Unit,
-    onOpenAccountSettings: () -> Unit = onOpenCloudSync,
+    onOpenAccountSettings: () -> Unit,
     onOpenSecurity: () -> Unit,
     onOpenSmsSettings: () -> Unit,
-    onOpenActivity: () -> Unit,
+    onOpenGmailSync: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var showThemeDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -171,27 +171,36 @@ fun MoreScreen(
         item {
             HisabCard {
                 Column {
-                    MoreRow("SMS Transaction Detection", "Optional on-device bank SMS alerts", Icons.Outlined.Sms, onOpenSmsSettings)
+                    MoreRow(
+                        title = "Auto SMS Transactions",
+                        subtitle = when {
+                            !state.smsConsentGranted -> "Off • Tap to auto-check bank SMS"
+                            state.smsAutoAddVerified -> "ON • Auto-adds verified bank SMS"
+                            else -> "ON • Queues bank SMS for review"
+                        },
+                        icon = Icons.Outlined.Sms,
+                        onClick = onOpenSmsSettings
+                    )
                     RowDivider()
-                    MoreRow("Transaction Review", "Verify or edit detected entries", Icons.Outlined.FactCheck, onOpenActivity)
+                    MoreRow(
+                        title = "Gmail Card Statements",
+                        subtitle = if (state.gmailAutoImportEnabled && state.hasGmailConnected) {
+                            "ON • Monthly auto-import (${state.gmailEmail})"
+                        } else {
+                            "Auto-import monthly PDF/CSV card statements"
+                        },
+                        icon = Icons.Outlined.MarkEmailRead,
+                        onClick = onOpenGmailSync
+                    )
                 }
             }
         }
 
-        // DATA & SYNC
-        item { GroupTitle("DATA & SYNC") }
+        // DATA & SAFETY
+        item { GroupTitle("DATA & SAFETY") }
         item {
             HisabCard {
                 Column {
-                    MoreRow(
-                        title = "Cloud Backup & Sync",
-                        subtitle = if (state.conflicts.isNotEmpty()) "${state.conflicts.size} conflicts need review"
-                        else if (state.isSignedIn) "Signed in • ${state.pendingSyncCount} pending"
-                        else "Offline-first Room backup",
-                        icon = Icons.Outlined.CloudSync,
-                        onClick = onOpenCloudSync
-                    )
-                    RowDivider()
                     MoreRow("Data Export", "Export full JSON backup of ledger", Icons.Outlined.FileDownload) {
                         viewModel.exportAllBackupJson(context)
                     }
@@ -219,9 +228,20 @@ fun MoreScreen(
                         onClick = onOpenSecurity
                     )
                     RowDivider()
-                    MoreRow("Theme", "Current: ${state.themeMode.name}", Icons.Outlined.Palette, onOpenSecurity)
+                    MoreRow("Theme", "Current: ${state.themeMode.name}", Icons.Outlined.Palette) {
+                        showThemeDialog = true
+                    }
                     RowDivider()
-                    MoreRow("Account Settings", "Cloud profile, device sync & sample data", Icons.Outlined.ManageAccounts, onOpenAccountSettings)
+                    MoreRow(
+                        title = "Account Settings",
+                        subtitle = if (state.isSignedIn) {
+                            "Auto-sync ON • ${state.userEmail}"
+                        } else {
+                            "Cloud sign-in, auto-sync & sample data"
+                        },
+                        icon = Icons.Outlined.ManageAccounts,
+                        onClick = onOpenAccountSettings
+                    )
                 }
             }
         }
@@ -234,6 +254,33 @@ fun MoreScreen(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
             )
         }
+    }
+
+    if (showThemeDialog) {
+        AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            containerColor = HisabTheme.colors.surface,
+            title = { Text("App Theme") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppThemeMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = state.themeMode == mode,
+                            onClick = {
+                                viewModel.setThemeMode(mode)
+                                showThemeDialog = false
+                            },
+                            label = { Text(mode.name) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showThemeDialog = false }) { Text("Done") }
+            }
+        )
     }
 }
 
@@ -818,12 +865,15 @@ private fun ConflictReviewCard(
 @Composable
 fun AccountSettingsScreen(
     onBack: () -> Unit,
-    onOpenCloudSync: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var email by remember(state.userEmail) { mutableStateOf(state.userEmail) }
+    var password by remember { mutableStateOf("") }
     var showLoadDemoConfirm by remember { mutableStateOf(false) }
     var showRemoveDemoConfirm by remember { mutableStateOf(false) }
+    var pendingKeepLocal by remember { mutableStateOf<SyncOperationEntity?>(null) }
+    var pendingAcceptServer by remember { mutableStateOf<SyncOperationEntity?>(null) }
 
     Scaffold(
         containerColor = HisabTheme.colors.background,
@@ -859,17 +909,71 @@ fun AccountSettingsScreen(
 
             item {
                 HisabCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Cloud Session & Device Sync", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = if (state.isSignedIn) "Signed in as ${state.userEmail}" else "Offline mode active (local Room ledger)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = HisabTheme.colors.textSecondary
-                        )
-                        OutlinedButton(onClick = onOpenCloudSync, shape = RoundedCornerShape(12.dp)) {
-                            Text("Manage Cloud Backup & Sync")
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Cloud Account & Automatic Sync", style = MaterialTheme.typography.titleMedium)
+                        when {
+                            !state.isSupabaseConfigured -> {
+                                Text(
+                                    "Offline-first Room database active (no cloud backend configured).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = HisabTheme.colors.textSecondary
+                                )
+                            }
+                            !state.isSignedIn -> {
+                                Text(
+                                    "Sign in to sync every addition, edit, and deletion automatically across devices.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = HisabTheme.colors.textSecondary
+                                )
+                                OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, shape = RoundedCornerShape(12.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password") }, shape = RoundedCornerShape(12.dp), visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { viewModel.signIn(email, password) }, shape = RoundedCornerShape(12.dp)) { Text("Sign In") }
+                                    OutlinedButton(onClick = { viewModel.signUp(email, password) }, shape = RoundedCornerShape(12.dp)) { Text("Register") }
+                                    TextButton(onClick = { viewModel.resetPassword(email) }) { Text("Reset") }
+                                }
+                            }
+                            else -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(state.userEmail, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = if (state.pendingSyncCount == 0) "Auto-sync ON • All changes synced" else "Auto-sync ON • Syncing ${state.pendingSyncCount} change(s)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = HisabTheme.colors.income
+                                        )
+                                    }
+                                    StatusBadge(
+                                        label = if (state.syncStatus is SyncRunStatus.Syncing) "Syncing" else "Auto",
+                                        containerColor = HisabTheme.colors.incomeBg,
+                                        contentColor = HisabTheme.colors.income
+                                    )
+                                }
+                                Text(
+                                    "Last synced: ${if (state.lastSyncTimestamp > 0L) DateTimeUtils.formatDateTime(state.lastSyncTimestamp) else "Waiting for first change"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = HisabTheme.colors.textSecondary
+                                )
+                                OutlinedButton(onClick = viewModel::signOut, shape = RoundedCornerShape(12.dp)) { Text("Sign Out") }
+                            }
                         }
                     }
+                }
+            }
+
+            if (state.conflicts.isNotEmpty()) {
+                item { SectionHeader(title = "Sync Conflicts (${state.conflicts.size})") }
+                items(state.conflicts, key = { it.id }) { conflict ->
+                    ConflictReviewCard(
+                        conflict = conflict,
+                        accountNames = state.accountNames,
+                        onKeepLocal = { pendingKeepLocal = conflict },
+                        onAcceptServer = { pendingAcceptServer = conflict }
+                    )
                 }
             }
 
@@ -878,7 +982,7 @@ fun AccountSettingsScreen(
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Demo Dataset", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Load or remove clearly labeled (Demo) sample accounts and transactions for exploring Hisab 360. Your real accounts are kept separate.",
+                            "Load or remove labeled (Demo) sample accounts, credit card, budget, loan, recurring bill, and transactions to test all features.",
                             style = MaterialTheme.typography.bodySmall,
                             color = HisabTheme.colors.textSecondary
                         )
@@ -900,10 +1004,37 @@ fun AccountSettingsScreen(
         }
     }
 
+    pendingKeepLocal?.let { op ->
+        ConfirmationDialog(
+            title = "Keep Local Version?",
+            message = "Archive server copy and push your local record?",
+            confirmLabel = "Keep Local",
+            onConfirm = {
+                viewModel.resolveConflictKeepLocal(op)
+                pendingKeepLocal = null
+            },
+            onDismiss = { pendingKeepLocal = null }
+        )
+    }
+
+    pendingAcceptServer?.let { op ->
+        ConfirmationDialog(
+            title = "Accept Server Version?",
+            message = "Back up local edit and use server snapshot?",
+            confirmLabel = "Accept Server",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.resolveConflictAcceptServer(op)
+                pendingAcceptServer = null
+            },
+            onDismiss = { pendingAcceptServer = null }
+        )
+    }
+
     if (showLoadDemoConfirm) {
         ConfirmationDialog(
             title = "Load Demo Sample Data?",
-            message = "This adds sample (Demo) accounts, UPI links, and transactions to your ledger. Your existing real accounts and balances are not overwritten, and you can remove demo data anytime.",
+            message = "This adds labeled (Demo) bank, wallet, credit card, loan, recurring, budget, and transaction entries without overwriting your real data.",
             confirmLabel = "Load Demo Data",
             onConfirm = {
                 viewModel.loadDemoData()
@@ -916,7 +1047,7 @@ fun AccountSettingsScreen(
     if (showRemoveDemoConfirm) {
         ConfirmationDialog(
             title = "Remove Demo Dataset?",
-            message = "This reverses sample demo transactions and removes demo accounts and UPI apps without affecting your real accounts.",
+            message = "This deletes all (Demo) accounts, cards, loans, recurring rules, and demo transactions permanently without touching your real accounts.",
             confirmLabel = "Remove Demo",
             isDestructive = true,
             onConfirm = {
@@ -982,12 +1113,27 @@ fun SmsSettingsScreen(
                                 }
                             )
                         }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Auto-Add Verified SMS", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "Directly add clear bank transactions (only ambiguous items need review).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = HisabTheme.colors.textSecondary
+                                )
+                            }
+                            Switch(
+                                checked = state.smsAutoAddVerified,
+                                onCheckedChange = viewModel::setSmsAutoAddVerified,
+                                enabled = state.smsConsentGranted
+                            )
+                        }
                         Button(
                             onClick = viewModel::scanRecentSmsNow,
                             enabled = state.smsConsentGranted && state.hasSmsPermission,
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Scan Last 30 Days Bank SMS")
+                            Text("Check & Add Bank SMS Now")
                         }
                         if (state.statusMessage != null) {
                             Text(state.statusMessage.orEmpty(), style = MaterialTheme.typography.bodySmall, color = HisabTheme.colors.income)

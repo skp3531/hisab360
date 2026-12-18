@@ -50,13 +50,13 @@ import com.hisab360.app.core.navigation.HisabRoute
 import com.hisab360.app.core.navigation.HisabTab
 import com.hisab360.app.feature.accounts.AccountsScreen
 import com.hisab360.app.feature.budgets.BudgetsScreen
+import com.hisab360.app.feature.gmail.GmailSyncScreen
 import com.hisab360.app.feature.importstatement.StatementImportScreen
 import com.hisab360.app.feature.loans.EmisScreen
 import com.hisab360.app.feature.recurring.RecurringScreen
 import com.hisab360.app.feature.reports.InsightsScreen
 import com.hisab360.app.feature.reports.ReportsScreen
 import com.hisab360.app.feature.settings.AccountSettingsScreen
-import com.hisab360.app.feature.settings.CloudSyncScreen
 import com.hisab360.app.feature.settings.MoreScreen
 import com.hisab360.app.feature.settings.SecuritySettingsScreen
 import com.hisab360.app.feature.settings.SmsSettingsScreen
@@ -67,6 +67,8 @@ import com.hisab360.app.feature.transactions.TransactionDetailsSheet
 
 @Composable
 fun HisabMainScaffold(
+    pendingStatementUri: android.net.Uri? = null,
+    onConsumePendingStatementUri: () -> Unit = {},
     dashboardViewModel: DashboardViewModel = hiltViewModel()
 ) {
     val navController = rememberNavController()
@@ -85,6 +87,14 @@ fun HisabMainScaffold(
         dashboardState.feedbackMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
             dashboardViewModel.clearMessages()
+        }
+    }
+
+    LaunchedEffect(pendingStatementUri) {
+        if (pendingStatementUri != null && currentRoute != HisabRoute.ImportStatement.route) {
+            navController.navigate(HisabRoute.ImportStatement.route) {
+                launchSingleTop = true
+            }
         }
     }
 
@@ -216,7 +226,7 @@ fun HisabMainScaffold(
                         activeEntryType = type
                     },
                     onOpenScan = { navController.navigate(HisabRoute.ImportStatement.route) },
-                    onOpenCloudSync = { navController.navigate(HisabRoute.CloudSync.route) },
+                    onOpenCloudSync = { navController.navigate(HisabRoute.AccountSettings.route) },
                     onInspectTransaction = { homeInspectedTxn = it },
                     onEditTransaction = { homeEditingTxn = it },
                     onVerifyTransaction = { dashboardViewModel.verifyTransaction(it.id) },
@@ -245,11 +255,10 @@ fun HisabMainScaffold(
                     onOpenAccounts = { navController.navigate(HisabTab.Accounts.route) },
                     onOpenReports = { navController.navigate(HisabRoute.Reports.route) },
                     onOpenImport = { navController.navigate(HisabRoute.ImportStatement.route) },
-                    onOpenCloudSync = { navController.navigate(HisabRoute.CloudSync.route) },
                     onOpenAccountSettings = { navController.navigate(HisabRoute.AccountSettings.route) },
                     onOpenSecurity = { navController.navigate(HisabRoute.SecuritySettings.route) },
                     onOpenSmsSettings = { navController.navigate(HisabRoute.SmsSettings.route) },
-                    onOpenActivity = { navController.navigate(HisabTab.Activity.route) }
+                    onOpenGmailSync = { navController.navigate(HisabRoute.GmailSync.route) }
                 )
             }
             composable(HisabRoute.Emis.route) {
@@ -265,15 +274,16 @@ fun HisabMainScaffold(
                 ReportsScreen(onBack = { navController.popBackStack() })
             }
             composable(HisabRoute.ImportStatement.route) {
-                StatementImportScreen(onBack = { navController.popBackStack() })
-            }
-            composable(HisabRoute.CloudSync.route) {
-                CloudSyncScreen(onBack = { navController.popBackStack() })
+                StatementImportScreen(
+                    onBack = { navController.popBackStack() },
+                    initialUri = pendingStatementUri,
+                    onConsumeInitialUri = onConsumePendingStatementUri,
+                    onOpenGmailSync = { navController.navigate(HisabRoute.GmailSync.route) }
+                )
             }
             composable(HisabRoute.AccountSettings.route) {
                 AccountSettingsScreen(
-                    onBack = { navController.popBackStack() },
-                    onOpenCloudSync = { navController.navigate(HisabRoute.CloudSync.route) }
+                    onBack = { navController.popBackStack() }
                 )
             }
             composable(HisabRoute.SecuritySettings.route) {
@@ -281,6 +291,9 @@ fun HisabMainScaffold(
             }
             composable(HisabRoute.SmsSettings.route) {
                 SmsSettingsScreen(onBack = { navController.popBackStack() })
+            }
+            composable(HisabRoute.GmailSync.route) {
+                GmailSyncScreen(onBack = { navController.popBackStack() })
             }
         }
     }

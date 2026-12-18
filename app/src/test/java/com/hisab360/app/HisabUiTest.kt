@@ -358,7 +358,8 @@ class HisabUiTest {
                     includeInNetWorth = false,
                     onReconcile = {},
                     onToggleIncludeInNetWorth = {},
-                    onToggleArchive = {}
+                    onToggleArchive = {},
+                    onDelete = {}
                 )
             }
         }
@@ -366,5 +367,7 @@ class HisabUiTest {
         composeRule.onNodeWithText("Cash Wallet (Demo)").assertIsDisplayed()
         composeRule.onNodeWithText("Excluded from Net Worth").assertIsDisplayed()
         composeRule.onNodeWithText("₹9,500.00").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Account actions for Cash Wallet (Demo)").performClick()
+        composeRule.onNodeWithText("Delete Account").assertIsDisplayed()
     }
 }
