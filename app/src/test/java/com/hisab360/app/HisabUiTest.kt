@@ -5,6 +5,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -286,7 +287,9 @@ class HisabUiTest {
                 TransactionRowCard(
                     txn = txn,
                     accountName = "Cash Wallet (Demo)",
-                    onClick = {}
+                    onClick = {},
+                    onEdit = {},
+                    onReverse = {}
                 )
             }
         }
@@ -294,6 +297,10 @@ class HisabUiTest {
         composeRule.onNodeWithText("DMart Ready").assertIsDisplayed()
         composeRule.onNodeWithText("Cash Wallet (Demo)").assertIsDisplayed()
         composeRule.onNodeWithText("-₹5,000.00").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Transaction actions").performClick()
+        composeRule.onNodeWithText("View Details").assertIsDisplayed()
+        composeRule.onNodeWithText("Edit Transaction").assertIsDisplayed()
+        composeRule.onNodeWithText("Reverse / Delete").assertIsDisplayed()
     }
 
     @Test

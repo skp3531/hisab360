@@ -44,6 +44,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.hisab360.app.core.database.TransactionType
+import com.hisab360.app.core.database.entity.TransactionEntity
 import com.hisab360.app.core.designsystem.HisabTheme
 import com.hisab360.app.core.navigation.HisabRoute
 import com.hisab360.app.core.navigation.HisabTab
@@ -60,6 +61,9 @@ import com.hisab360.app.feature.settings.MoreScreen
 import com.hisab360.app.feature.settings.SecuritySettingsScreen
 import com.hisab360.app.feature.settings.SmsSettingsScreen
 import com.hisab360.app.feature.transactions.ActivityScreen
+import com.hisab360.app.feature.transactions.EditTransactionSheet
+import com.hisab360.app.feature.transactions.ReverseTransactionDialog
+import com.hisab360.app.feature.transactions.TransactionDetailsSheet
 
 @Composable
 fun HisabMainScaffold(
@@ -72,6 +76,9 @@ fun HisabMainScaffold(
 
     var showFabMenu by remember { mutableStateOf(false) }
     var activeEntryType by remember { mutableStateOf<TransactionType?>(null) }
+    var homeInspectedTxn by remember { mutableStateOf<TransactionEntity?>(null) }
+    var homeEditingTxn by remember { mutableStateOf<TransactionEntity?>(null) }
+    var homeReversingTxn by remember { mutableStateOf<TransactionEntity?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(dashboardState.feedbackMessage) {
@@ -209,7 +216,11 @@ fun HisabMainScaffold(
                         activeEntryType = type
                     },
                     onOpenScan = { navController.navigate(HisabRoute.ImportStatement.route) },
-                    onOpenCloudSync = { navController.navigate(HisabRoute.CloudSync.route) }
+                    onOpenCloudSync = { navController.navigate(HisabRoute.CloudSync.route) },
+                    onInspectTransaction = { homeInspectedTxn = it },
+                    onEditTransaction = { homeEditingTxn = it },
+                    onVerifyTransaction = { dashboardViewModel.verifyTransaction(it.id) },
+                    onReverseTransaction = { homeReversingTxn = it }
                 )
             }
             composable(HisabTab.Activity.route) {
@@ -306,6 +317,51 @@ fun HisabMainScaffold(
                     repeatDayOfMonth = repeatDay,
                     onSuccess = { activeEntryType = null }
                 )
+            }
+        )
+    }
+
+    homeInspectedTxn?.let { txn ->
+        val accountLabel = dashboardState.accounts.firstOrNull {
+            it.id == txn.sourceAccountId || it.id == txn.destinationAccountId
+        }?.name
+        TransactionDetailsSheet(
+            txn = txn,
+            accountLabel = accountLabel,
+            onDismiss = { homeInspectedTxn = null },
+            onEdit = {
+                homeEditingTxn = txn
+                homeInspectedTxn = null
+            },
+            onVerify = {
+                dashboardViewModel.verifyTransaction(txn.id)
+                homeInspectedTxn = null
+            },
+            onRequestReverse = {
+                homeReversingTxn = txn
+                homeInspectedTxn = null
+            }
+        )
+    }
+
+    homeEditingTxn?.let { txn ->
+        EditTransactionSheet(
+            txn = txn,
+            onDismiss = { homeEditingTxn = null },
+            onSave = { amount, cat, merch, desc, ref, dateText ->
+                dashboardViewModel.editTransaction(txn, amount, cat, merch, desc, ref, dateText)
+                homeEditingTxn = null
+            }
+        )
+    }
+
+    homeReversingTxn?.let { txn ->
+        ReverseTransactionDialog(
+            txn = txn,
+            onDismiss = { homeReversingTxn = null },
+            onConfirmReverse = { reason ->
+                dashboardViewModel.reverseTransaction(txn.id, reason)
+                homeReversingTxn = null
             }
         )
     }

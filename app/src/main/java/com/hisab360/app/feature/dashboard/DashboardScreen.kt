@@ -28,18 +28,26 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,6 +88,10 @@ fun DashboardScreen(
     onQuickAction: (TransactionType) -> Unit = { onQuickAddExpense() },
     onOpenScan: () -> Unit = onOpenActivity,
     onOpenCloudSync: () -> Unit = onOpenAccounts,
+    onInspectTransaction: ((TransactionEntity) -> Unit)? = null,
+    onEditTransaction: ((TransactionEntity) -> Unit)? = null,
+    onVerifyTransaction: ((TransactionEntity) -> Unit)? = null,
+    onReverseTransaction: ((TransactionEntity) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -343,7 +355,10 @@ fun DashboardScreen(
                     accountName = state.accounts.firstOrNull {
                         it.id == txn.sourceAccountId || it.id == txn.destinationAccountId
                     }?.name,
-                    onClick = onOpenActivity
+                    onClick = { onInspectTransaction?.invoke(txn) ?: onOpenActivity() },
+                    onEdit = onEditTransaction?.let { cb -> { cb(txn) } },
+                    onVerify = onVerifyTransaction?.let { cb -> { cb(txn) } },
+                    onReverse = onReverseTransaction?.let { cb -> { cb(txn) } }
                 )
             }
         }
@@ -431,10 +446,16 @@ private fun HorizontalComparisonBar(
 fun TransactionRowCard(
     txn: TransactionEntity,
     accountName: String? = null,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onEdit: (() -> Unit)? = null,
+    onVerify: (() -> Unit)? = null,
+    onReverse: (() -> Unit)? = null
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
     val isReversal = txn.reversedTransactionId != null
     val isReversed = txn.verificationStatus == VerificationStatus.REVERSED
+    val canMutate = !isReversed && !isReversal
+    val showMenu = onEdit != null || onVerify != null || onReverse != null
     val isIncomeLike = !isReversal && (
         txn.type == TransactionType.INCOME ||
             txn.type == TransactionType.REFUND ||
@@ -488,12 +509,13 @@ fun TransactionRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.Top
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .padding(top = 2.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
                     .background(iconBg),
                 contentAlignment = Alignment.Center
@@ -507,22 +529,99 @@ fun TransactionRowCard(
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = txn.merchant.ifBlank { txn.categoryName },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = HisabTheme.colors.textPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val categoryAndDate = listOf(
-                    if (txn.type == TransactionType.TRANSFER) "Internal Transfer" else txn.categoryName,
-                    DateTimeUtils.formatDate(txn.effectiveAt)
-                ).joinToString(" • ")
-                Text(
-                    text = categoryAndDate,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = HisabTheme.colors.textSecondary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = txn.merchant.ifBlank { txn.categoryName },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = HisabTheme.colors.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (showMenu) {
+                        Box {
+                            IconButton(
+                                onClick = { menuExpanded = true },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.MoreVert,
+                                    contentDescription = "Transaction actions",
+                                    tint = HisabTheme.colors.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("View Details") },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onClick()
+                                    }
+                                )
+                                if (onVerify != null && txn.verificationStatus == VerificationStatus.PENDING_REVIEW) {
+                                    DropdownMenuItem(
+                                        text = { Text("Verify Entry") },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onVerify()
+                                        }
+                                    )
+                                }
+                                if (onEdit != null && canMutate) {
+                                    DropdownMenuItem(
+                                        text = { Text("Edit Transaction") },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onEdit()
+                                        }
+                                    )
+                                }
+                                if (onReverse != null && canMutate) {
+                                    DropdownMenuItem(
+                                        text = { Text("Reverse / Delete", color = HisabTheme.colors.expense) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onReverse()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val categoryAndDate = listOf(
+                        if (txn.type == TransactionType.TRANSFER) "Internal Transfer" else txn.categoryName,
+                        DateTimeUtils.formatDate(txn.effectiveAt)
+                    ).joinToString(" • ")
+                    Text(
+                        text = categoryAndDate,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = HisabTheme.colors.textSecondary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    )
+                    Text(
+                        text = formattedAmount,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = amountColor,
+                        softWrap = false,
+                        maxLines = 1
+                    )
+                }
                 val hasAccountPill = !accountName.isNullOrBlank()
                 val hasStatusBadge = txn.verificationStatus != VerificationStatus.VERIFIED || isReversal
                 if (hasAccountPill || txn.isDemoData || hasStatusBadge) {
@@ -554,15 +653,6 @@ fun TransactionRowCard(
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = formattedAmount,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = amountColor,
-                softWrap = false,
-                maxLines = 1
-            )
         }
     }
 }

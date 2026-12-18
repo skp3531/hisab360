@@ -196,6 +196,63 @@ class DashboardViewModel @Inject constructor(
         errorMessage.value = null
     }
 
+    fun verifyTransaction(txnId: String) {
+        viewModelScope.launch {
+            ledgerRepository.verifyTransaction(txnId)
+            feedbackMessage.value = "Transaction verified"
+        }
+    }
+
+    fun reverseTransaction(txnId: String, reason: String) {
+        viewModelScope.launch {
+            runCatching {
+                ledgerRepository.reverseTransaction(txnId, reason)
+            }.onSuccess {
+                feedbackMessage.value = "Auditable reversal entry posted"
+            }.onFailure { err ->
+                errorMessage.value = err.message ?: "Unable to reverse transaction"
+            }
+        }
+    }
+
+    fun editTransaction(
+        original: TransactionEntity,
+        rawAmount: String,
+        categoryName: String,
+        merchant: String,
+        description: String,
+        referenceNumber: String,
+        dateRaw: String
+    ) {
+        val amountPaise = com.hisab360.app.core.utilities.MoneyFormatter.parseToPaise(rawAmount)
+        val parsedDate = DateTimeUtils.parseDisplayDate(dateRaw)
+        if (amountPaise == null || amountPaise <= 0L || parsedDate == null || categoryName.isBlank()) {
+            errorMessage.value = "Enter valid amount, category, and DD/MM/YYYY date"
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                ledgerRepository.editTransaction(
+                    originalId = original.id,
+                    newAmountPaise = amountPaise,
+                    newType = original.type,
+                    newSourceAccountId = original.sourceAccountId,
+                    newDestinationAccountId = original.destinationAccountId,
+                    newCreditCardId = original.creditCardId,
+                    newCategoryName = categoryName,
+                    newMerchant = merchant,
+                    newDescription = description,
+                    newReferenceNumber = referenceNumber,
+                    newEffectiveAtMillis = DateTimeUtils.toStartOfDayEpochMillis(parsedDate)
+                )
+            }.onSuccess {
+                feedbackMessage.value = "Transaction updated with immutable ledger audit trail"
+            }.onFailure { err ->
+                errorMessage.value = err.message ?: "Unable to edit transaction"
+            }
+        }
+    }
+
     fun submitQuickTransaction(
         type: TransactionType,
         rawAmount: String,

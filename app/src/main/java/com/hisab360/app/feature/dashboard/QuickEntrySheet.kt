@@ -115,7 +115,10 @@ fun QuickEntrySheet(
         mutableStateOf(availableCategories.firstOrNull() ?: "Other")
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = HisabTheme.colors.surface
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
