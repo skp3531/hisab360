@@ -17,14 +17,18 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,7 +70,9 @@ fun QuickEntrySheet(
         paymentMethod: PaymentMethod,
         upiAppId: String?,
         referenceNumber: String,
-        effectiveDateMillis: Long
+        effectiveDateMillis: Long,
+        repeatMonthly: Boolean,
+        repeatDayOfMonth: Int
     ) -> Unit
 ) {
     var selectedType by remember { mutableStateOf(initialType) }
@@ -89,6 +95,8 @@ fun QuickEntrySheet(
     var useCardForExpense by remember { mutableStateOf(false) }
     var isPositiveAdjustment by remember { mutableStateOf(true) }
     var showAdvanced by remember { mutableStateOf(false) }
+    var repeatMonthly by remember { mutableStateOf(false) }
+    var repeatDayOfMonth by remember { mutableIntStateOf(DateTimeUtils.todayIst().dayOfMonth) }
     var localError by remember { mutableStateOf<String?>(null) }
 
     val availableCategories = remember(selectedType, categories) {
@@ -337,6 +345,67 @@ fun QuickEntrySheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            if (selectedType == TransactionType.EXPENSE || selectedType == TransactionType.INCOME) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Repeat Monthly", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Auto-post on the selected day each month",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HisabTheme.colors.textSecondary
+                        )
+                    }
+                    Switch(
+                        checked = repeatMonthly,
+                        onCheckedChange = { enabled ->
+                            repeatMonthly = enabled
+                            if (enabled) {
+                                DateTimeUtils.parseDisplayDate(dateText)?.let {
+                                    repeatDayOfMonth = it.dayOfMonth
+                                }
+                            }
+                        }
+                    )
+                }
+
+                if (repeatMonthly) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Day of Month (1–31)", style = MaterialTheme.typography.labelMedium)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { repeatDayOfMonth = if (repeatDayOfMonth <= 1) 31 else repeatDayOfMonth - 1 },
+                                shape = RoundedCornerShape(10.dp)
+                            ) { Text("-") }
+                            Text(
+                                text = "Day $repeatDayOfMonth",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            OutlinedButton(
+                                onClick = { repeatDayOfMonth = if (repeatDayOfMonth >= 31) 1 else repeatDayOfMonth + 1 },
+                                shape = RoundedCornerShape(10.dp)
+                            ) { Text("+") }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(1, 5, 10, 15, 28).forEach { day ->
+                                FilterChip(
+                                    selected = repeatDayOfMonth == day,
+                                    onClick = { repeatDayOfMonth = day },
+                                    label = { Text("$day") }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             TextButton(onClick = { showAdvanced = !showAdvanced }) {
                 Text(if (showAdvanced) "Hide Date, Reference & Notes" else "Add Date, Reference & Notes (Optional)")
             }
@@ -420,7 +489,9 @@ fun QuickEntrySheet(
                             paymentMethod,
                             if (paymentMethod == PaymentMethod.UPI) selectedUpiId else null,
                             reference,
-                            effectiveMillis
+                            effectiveMillis,
+                            repeatMonthly && (selectedType == TransactionType.EXPENSE || selectedType == TransactionType.INCOME),
+                            repeatDayOfMonth
                         )
                     }
                 ) {

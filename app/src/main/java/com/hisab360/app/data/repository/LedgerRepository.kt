@@ -236,8 +236,7 @@ class LedgerRepository @Inject constructor(
             ) { accounts, txns, loans, cards ->
             val filteredAccounts = accounts.filter { acc ->
                 acc.status == AccountStatus.ACTIVE &&
-                    acc.includeInTotalBalance &&
-                    (accountFilterId == null || acc.id == accountFilterId)
+                    (if (accountFilterId == null) acc.includeInTotalBalance else acc.id == accountFilterId)
             }
             // Available balance derived from reconciled asset accounts
             val totalAvailableBalance = filteredAccounts.sumOf { it.reconciledBalancePaise }
@@ -338,6 +337,19 @@ class LedgerRepository @Inject constructor(
         accountDao.upsert(
             existing.copy(
                 status = status,
+                updatedAt = now,
+                version = existing.version + 1,
+                syncState = SyncState.PENDING
+            )
+        )
+    }
+
+    suspend fun updateAccountIncludeInNetWorth(accountId: String, includeInNetWorth: Boolean) {
+        val existing = accountDao.getById(accountId) ?: return
+        val now = DateTimeUtils.nowEpochMillis()
+        accountDao.upsert(
+            existing.copy(
+                includeInTotalBalance = includeInNetWorth,
                 updatedAt = now,
                 version = existing.version + 1,
                 syncState = SyncState.PENDING
@@ -470,6 +482,7 @@ class LedgerRepository @Inject constructor(
         loanPrincipalPaise: Long = 0L,
         loanInterestPaise: Long = 0L,
         loanFeesPaise: Long = 0L,
+        isRecurringInstance: Boolean = false,
         isDemoData: Boolean = false
     ): TransactionEntity {
         val userId = activeUserId()
@@ -494,6 +507,7 @@ class LedgerRepository @Inject constructor(
             referenceNumber = referenceNumber.trim(),
             captureSource = captureSource,
             verificationStatus = verificationStatus,
+            isRecurringInstance = isRecurringInstance,
             isDemoData = isDemoData,
             createdAt = now,
             updatedAt = now
@@ -537,6 +551,13 @@ class LedgerRepository @Inject constructor(
             transactionId,
             VerificationStatus.VERIFIED,
             DateTimeUtils.nowEpochMillis()
+        )
+    }
+
+    suspend fun verifyAllPendingTransactions(): Int {
+        return transactionDao.verifyAllPending(
+            userId = activeUserId(),
+            updatedAt = DateTimeUtils.nowEpochMillis()
         )
     }
 

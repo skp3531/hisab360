@@ -17,6 +17,7 @@ import com.hisab360.app.data.repository.CreditCardRepository
 import com.hisab360.app.data.repository.DashboardSummary
 import com.hisab360.app.data.repository.LedgerRepository
 import com.hisab360.app.data.repository.LoanRepository
+import com.hisab360.app.data.repository.RecurringRepository
 import com.hisab360.app.domain.validation.TransactionValidator
 import com.hisab360.app.domain.validation.ValidationResult
 import com.hisab360.app.core.database.PaymentMethod
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.YearMonth
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 data class DashboardUiState(
     val selectedMonth: YearMonth = DateTimeUtils.currentYearMonthIst(),
@@ -59,8 +61,26 @@ class DashboardViewModel @Inject constructor(
     private val ledgerRepository: LedgerRepository,
     private val loanRepository: LoanRepository,
     private val cardRepository: CreditCardRepository,
+    private val recurringRepository: RecurringRepository,
     networkMonitor: NetworkMonitor
 ) : ViewModel() {
+
+    init {
+        viewModelScope.launch {
+            runCatching {
+                ledgerRepository.ensureBootstrapped()
+                recurringRepository.processDueRecurringTransactions()
+            }.onSuccess { posted ->
+                if (posted > 0) {
+                    feedbackMessage.value = if (posted == 1) {
+                        "1 recurring entry auto-posted to ledger"
+                    } else {
+                        "$posted recurring entries auto-posted to ledger"
+                    }
+                }
+            }
+        }
+    }
 
     private val selectedMonth = MutableStateFlow(DateTimeUtils.currentYearMonthIst())
     private val selectedAccountId = MutableStateFlow<String?>(null)
@@ -126,10 +146,11 @@ class DashboardViewModel @Inject constructor(
             .groupBy { it.categoryName.ifBlank { "Other" } }
             .map { (cat, rows) ->
                 val catTotal = rows.sumOf { it.amountPaise }
+                val pct = ((catTotal * 100.0) / totalSpend).roundToInt().coerceIn(0, 100)
                 CategorySpendItem(
                     categoryName = cat,
                     totalPaise = catTotal,
-                    percentage = ((catTotal * 100L) / totalSpend).toInt().coerceIn(0, 100)
+                    percentage = pct
                 )
             }
             .sortedByDescending { it.totalPaise }
@@ -189,6 +210,8 @@ class DashboardViewModel @Inject constructor(
         upiAppId: String?,
         referenceNumber: String,
         effectiveDateMillis: Long,
+        repeatMonthly: Boolean = false,
+        repeatDayOfMonth: Int = 1,
         onSuccess: () -> Unit
     ) {
         val (amountPaise, amountErr) = TransactionValidator.validateAmountInput(rawAmount)
@@ -257,8 +280,26 @@ class DashboardViewModel @Inject constructor(
                         )
                     }
                 }
+                if (repeatMonthly && (type == TransactionType.EXPENSE || type == TransactionType.INCOME || type == TransactionType.CREDIT_CARD_PURCHASE)) {
+                    recurringRepository.createMonthlyRecurring(
+                        title = merchant.ifBlank { categoryName },
+                        type = type,
+                        amountPaise = amountPaise!!,
+                        sourceAccountId = sourceAccountId,
+                        destinationAccountId = destinationAccountId,
+                        creditCardId = creditCardId,
+                        categoryName = categoryName,
+                        paymentMethod = paymentMethod,
+                        dayOfMonth = repeatDayOfMonth,
+                        startNextMonthFromDateMillis = effectiveDateMillis
+                    )
+                }
             }.onSuccess {
-                feedbackMessage.value = "Entry posted to ledger"
+                feedbackMessage.value = if (repeatMonthly) {
+                    "Entry posted & monthly recurring scheduled (Day $repeatDayOfMonth)"
+                } else {
+                    "Entry posted to ledger"
+                }
                 onSuccess()
             }.onFailure { err ->
                 errorMessage.value = err.message ?: "Failed to record transaction"

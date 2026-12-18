@@ -12,10 +12,12 @@ import com.hisab360.app.core.database.PaymentMethod
 import com.hisab360.app.core.database.TransactionType
 import com.hisab360.app.core.security.KeystoreCryptoManager
 import com.hisab360.app.core.security.SecurityPreferences
+import com.hisab360.app.core.sync.BackupManager
 import com.hisab360.app.data.repository.BudgetRepository
 import com.hisab360.app.data.repository.CreditCardRepository
 import com.hisab360.app.data.repository.LedgerRepository
 import com.hisab360.app.data.repository.LoanRepository
+import com.hisab360.app.data.repository.RecurringRepository
 import com.hisab360.app.domain.accounting.DoubleEntryAccountingEngine
 import com.hisab360.app.domain.accounting.DuplicateConfidence
 import com.hisab360.app.domain.accounting.DuplicateDetector
@@ -25,6 +27,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -396,5 +401,157 @@ class AccountingAndDatabaseTest {
         assertEquals(summary.monthlySurplusPaise, report.netSavingsPaise)
         assertEquals(0L, summary.monthlyIncomePaise)
         assertEquals(150_000L, summary.monthlyExpensesPaise)
+    }
+
+    @Test
+    fun netWorthToggleAndCashWalletInclusionAreExact() = runBlocking {
+        ledgerRepo.ensureBootstrapped()
+        val now = System.currentTimeMillis()
+        val bank = ledgerRepo.createAccount("HDFC Salary", "HDFC", AccountType.SAVINGS, "4821", 10_000_000L, now)
+        val cash = ledgerRepo.createAccount("Cash Wallet", "Cash", AccountType.CASH, "", 450_000L, now)
+        val wallet = ledgerRepo.createAccount("Excluded Wallet", "Wallet", AccountType.WALLET, "", 200_000L, now, includeInTotalBalance = false)
+
+        val summary1 = ledgerRepo.observeDashboardSummary(YearMonth.now()).first()
+        assertEquals(10_450_000L, summary1.totalAvailableBalancePaise)
+        assertEquals(10_450_000L, summary1.netWorthPaise)
+
+        // Toggle cash wallet out of Net Worth, and excluded wallet into Net Worth
+        ledgerRepo.updateAccountIncludeInNetWorth(cash.id, false)
+        ledgerRepo.updateAccountIncludeInNetWorth(wallet.id, true)
+        val summary2 = ledgerRepo.observeDashboardSummary(YearMonth.now()).first()
+        assertEquals(10_200_000L, summary2.totalAvailableBalancePaise)
+        assertEquals(10_200_000L, summary2.netWorthPaise)
+
+        // Toggle cash back in
+        ledgerRepo.updateAccountIncludeInNetWorth(cash.id, true)
+        val summary3 = ledgerRepo.observeDashboardSummary(YearMonth.now()).first()
+        assertEquals(10_650_000L, summary3.totalAvailableBalancePaise)
+        assertEquals(10_650_000L, summary3.netWorthPaise)
+        assertTrue(bank.includeInNetWorth)
+    }
+
+    @Test
+    fun recurringTransactionsAutoPostOncePerMonthAndKeepDebitsEqualCredits() = runBlocking {
+        ledgerRepo.ensureBootstrapped()
+        val today = LocalDate.now()
+        val now = System.currentTimeMillis()
+        val recurringRepo = RecurringRepository(db, ledgerRepo, cardRepo)
+        val bank = ledgerRepo.createAccount("HDFC", "HDFC", AccountType.SAVINGS, "4821", 10_000_000L, now)
+        val cash = ledgerRepo.createAccount("Cash", "Cash", AccountType.CASH, "", 500_000L, now)
+
+        // Normal expense + transfer
+        ledgerRepo.recordTransaction(
+            type = TransactionType.EXPENSE,
+            amountPaise = 100_000L,
+            sourceAccountId = bank.id,
+            categoryName = "Groceries",
+            merchant = "DMart",
+            effectiveAtMillis = now
+        )
+        ledgerRepo.recordTransaction(
+            type = TransactionType.TRANSFER,
+            amountPaise = 200_000L,
+            sourceAccountId = bank.id,
+            destinationAccountId = cash.id,
+            categoryName = "ATM Withdrawal",
+            effectiveAtMillis = now
+        )
+
+        // Due recurring expense on today's day-of-month
+        val rule = recurringRepo.createMonthlyRecurring(
+            title = "House Rent",
+            type = TransactionType.EXPENSE,
+            amountPaise = 1_500_000L,
+            sourceAccountId = bank.id,
+            categoryName = "Rent",
+            paymentMethod = PaymentMethod.AUTO_DEBIT,
+            dayOfMonth = today.dayOfMonth
+        )
+
+        val postedFirst = recurringRepo.processDueRecurringTransactions(today)
+        assertEquals(1, postedFirst)
+
+        // Running again on the same day or same month must not duplicate
+        val postedSecond = recurringRepo.processDueRecurringTransactions(today)
+        assertEquals(0, postedSecond)
+        assertFalse(recurringRepo.postSingleOccurrence(rule.id, YearMonth.from(today)))
+
+        val txns = ledgerRepo.observeTransactions().first()
+        assertEquals(1, txns.count { it.isRecurringInstance && it.merchant == "House Rent" })
+
+        val (debits, credits) = ledgerRepo.getTrialBalance()
+        assertTrue(debits > 0L)
+        assertEquals(debits, credits)
+    }
+
+    @Test
+    fun bulkApproveAllAndSmartBudgetSuggestionAndLocalBackupWork() = runBlocking {
+        ledgerRepo.ensureBootstrapped()
+        val now = System.currentTimeMillis()
+        val currentYm = YearMonth.now()
+        val prevYm = currentYm.minusMonths(1)
+        val prevDateMillis = com.hisab360.app.core.utilities.DateTimeUtils.toStartOfDayEpochMillis(prevYm.atDay(10))
+
+        val bank = ledgerRepo.createAccount("SBI", "SBI", AccountType.SAVINGS, "1234", 5_000_000L, prevDateMillis)
+
+        // No previous month spending yet -> null
+        assertNull(budgetRepo.suggestBudgetFromPreviousMonth(currentYm))
+
+        // Add previous month spending
+        ledgerRepo.recordTransaction(
+            type = TransactionType.EXPENSE,
+            amountPaise = 300_000L,
+            sourceAccountId = bank.id,
+            categoryName = "Food",
+            merchant = "Swiggy",
+            effectiveAtMillis = prevDateMillis
+        )
+        ledgerRepo.recordTransaction(
+            type = TransactionType.EXPENSE,
+            amountPaise = 700_000L,
+            sourceAccountId = bank.id,
+            categoryName = "Groceries",
+            merchant = "DMart",
+            effectiveAtMillis = prevDateMillis
+        )
+
+        val suggestion = budgetRepo.suggestBudgetFromPreviousMonth(currentYm)
+        assertNotNull(suggestion)
+        assertEquals(1_000_000L, suggestion!!.overallLimitPaise)
+        assertEquals(300_000L, suggestion.categoryLimits["Food"])
+        assertEquals(700_000L, suggestion.categoryLimits["Groceries"])
+
+        // Pending review bulk approval
+        ledgerRepo.recordTransaction(
+            type = TransactionType.EXPENSE,
+            amountPaise = 50_000L,
+            sourceAccountId = bank.id,
+            categoryName = "Travel",
+            merchant = "Uber",
+            captureSource = CaptureSource.SMS,
+            verificationStatus = com.hisab360.app.core.database.VerificationStatus.PENDING_REVIEW,
+            effectiveAtMillis = now
+        )
+        ledgerRepo.recordTransaction(
+            type = TransactionType.EXPENSE,
+            amountPaise = 75_000L,
+            sourceAccountId = bank.id,
+            categoryName = "Food",
+            merchant = "Zomato",
+            captureSource = CaptureSource.SMS,
+            verificationStatus = com.hisab360.app.core.database.VerificationStatus.PENDING_REVIEW,
+            effectiveAtMillis = now
+        )
+        assertEquals(2, ledgerRepo.observePendingReviewTransactions().first().size)
+        val approvedCount = ledgerRepo.verifyAllPendingTransactions()
+        assertEquals(2, approvedCount)
+        assertEquals(0, ledgerRepo.observePendingReviewTransactions().first().size)
+
+        // Weekly auto-backup defaults ON and writes local JSON backup
+        assertTrue(prefs.weeklyAutoBackupEnabled.value)
+        val backupMgr = BackupManager(context, db, prefs)
+        val backupFile = backupMgr.writeLocalAutoBackup()
+        assertTrue(backupFile.exists() && backupFile.readText().contains("DMart"))
+        assertTrue(prefs.getLastBackupTimestamp() > 0L)
     }
 }

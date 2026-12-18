@@ -78,7 +78,7 @@ class SmsInboxScanner @Inject constructor(
                 val body = if (bodyIdx >= 0) c.getString(bodyIdx).orEmpty() else ""
                 val ts = if (dateIdx >= 0) c.getLong(dateIdx) else DateTimeUtils.nowEpochMillis()
 
-                val parsed = BankSmsParser.parse(sender, body) ?: continue
+                val parsed = BankSmsParser.parseIfAllowed(sender, body, prefs.getEnabledSmsSenders()) ?: continue
                 val matchedCard = if (parsed.maskedLast4.isNotBlank() &&
                     parsed.transactionType == TransactionType.CREDIT_CARD_PURCHASE
                 ) {

@@ -25,13 +25,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.CreditCard
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Savings
@@ -91,11 +92,13 @@ import kotlinx.serialization.json.longOrNull
 @Composable
 fun MoreScreen(
     onOpenBudgets: () -> Unit,
+    onOpenRecurring: () -> Unit = {},
     onOpenLoans: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenReports: () -> Unit,
     onOpenImport: () -> Unit,
     onOpenCloudSync: () -> Unit,
+    onOpenAccountSettings: () -> Unit = onOpenCloudSync,
     onOpenSecurity: () -> Unit,
     onOpenSmsSettings: () -> Unit,
     onOpenActivity: () -> Unit,
@@ -103,7 +106,6 @@ fun MoreScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var showRemoveDemoConfirm by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -150,6 +152,8 @@ fun MoreScreen(
             HisabCard {
                 Column {
                     MoreRow("Budgets", "Monthly limits & category caps", Icons.Outlined.Savings, onOpenBudgets)
+                    RowDivider()
+                    MoreRow("Recurring", "Salary, rent, SIPs, EMIs & monthly bills", Icons.Outlined.Autorenew, onOpenRecurring)
                     RowDivider()
                     MoreRow("Loans & EMIs", "Schedules, EMIs & prepayments", Icons.Outlined.EventRepeat, onOpenLoans)
                     RowDivider()
@@ -204,39 +208,20 @@ fun MoreScreen(
         item {
             HisabCard {
                 Column {
-                    MoreRow("Security & Privacy", "PIN lock, biometrics & data deletion", Icons.Outlined.Security, onOpenSecurity)
+                    MoreRow(
+                        title = "Security & Privacy",
+                        subtitle = if (state.appLockEnabled) {
+                            "App Lock ON • PIN, biometrics & data deletion"
+                        } else {
+                            "PIN lock, biometrics, App Lock & data deletion"
+                        },
+                        icon = Icons.Outlined.Security,
+                        onClick = onOpenSecurity
+                    )
                     RowDivider()
                     MoreRow("Theme", "Current: ${state.themeMode.name}", Icons.Outlined.Palette, onOpenSecurity)
                     RowDivider()
-                    MoreRow("App Lock", if (state.appLockEnabled) "PIN Lock enabled" else "Off", Icons.Outlined.Lock, onOpenSecurity)
-                    RowDivider()
-                    MoreRow("Account Settings", "Manage cloud session & device sync", Icons.Outlined.ManageAccounts, onOpenCloudSync)
-                }
-            }
-        }
-
-        // Demo Dataset card kept discreet at the bottom
-        item {
-            HisabCard {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Demo Dataset", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Try Hisab 360 with clearly labeled sample accounts and transactions.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = HisabTheme.colors.textSecondary
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = viewModel::loadDemoData,
-                            enabled = !state.isDemoLoaded,
-                            shape = RoundedCornerShape(12.dp)
-                        ) { Text("Load Demo Data") }
-                        OutlinedButton(
-                            onClick = { showRemoveDemoConfirm = true },
-                            enabled = state.isDemoLoaded,
-                            shape = RoundedCornerShape(12.dp)
-                        ) { Text("Remove Demo") }
-                    }
+                    MoreRow("Account Settings", "Cloud profile, device sync & sample data", Icons.Outlined.ManageAccounts, onOpenAccountSettings)
                 }
             }
         }
@@ -249,20 +234,6 @@ fun MoreScreen(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
             )
         }
-    }
-
-    if (showRemoveDemoConfirm) {
-        ConfirmationDialog(
-            title = "Remove Demo Dataset?",
-            message = "This reverses demo transactions and removes demo accounts and UPI apps without affecting your real accounts.",
-            confirmLabel = "Remove Demo",
-            isDestructive = true,
-            onConfirm = {
-                viewModel.removeDemoData()
-                showRemoveDemoConfirm = false
-            },
-            onDismiss = { showRemoveDemoConfirm = false }
-        )
     }
 }
 
@@ -483,6 +454,43 @@ fun CloudSyncScreen(
                     )
                 }
             }
+
+            item {
+                HisabCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Weekly Auto-Backup", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "Automatically creates a local JSON backup (and syncs if signed in) every 7 days.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = HisabTheme.colors.textSecondary
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = state.weeklyAutoBackupEnabled,
+                                onCheckedChange = viewModel::setWeeklyAutoBackupEnabled
+                            )
+                        }
+                        Text(
+                            text = "Last backed up: ${if (state.lastBackupTimestamp > 0L) DateTimeUtils.formatDateTime(state.lastBackupTimestamp) else "Never"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HisabTheme.colors.textSecondary
+                        )
+                        OutlinedButton(
+                            onClick = viewModel::runLocalBackupNow,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Back Up Now")
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -531,7 +539,7 @@ fun SecuritySettingsScreen(
         containerColor = HisabTheme.colors.background,
         topBar = {
             TopAppBar(
-                title = { Text("Security & Preferences") },
+                title = { Text("Security & Privacy") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = HisabTheme.colors.background)
             )
@@ -577,14 +585,38 @@ fun SecuritySettingsScreen(
                 HisabCard {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("App Lock & Biometrics", style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("App Lock", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    if (state.appLockEnabled) "Require PIN or biometrics on launch" else "Off",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = HisabTheme.colors.textSecondary
+                                )
+                            }
+                            Switch(
+                                checked = state.appLockEnabled,
+                                onCheckedChange = { enabled ->
+                                    if (enabled && !state.hasPinConfigured) {
+                                        showSetPin = true
+                                    } else {
+                                        viewModel.setAppLockEnabled(enabled)
+                                    }
+                                }
+                            )
+                        }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("PIN Lock (${if (state.appLockEnabled) "Enabled" else "Off"})", style = MaterialTheme.typography.bodyMedium)
+                            Text("PIN Lock (${if (state.hasPinConfigured) "Configured" else "Not set"})", style = MaterialTheme.typography.bodyMedium)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = { showSetPin = true }, shape = RoundedCornerShape(12.dp)) {
-                                    Text(if (state.appLockEnabled) "Change PIN" else "Set PIN")
+                                    Text(if (state.hasPinConfigured) "Change PIN" else "Set PIN")
                                 }
-                                if (state.appLockEnabled) {
-                                    TextButton(onClick = viewModel::disablePin) { Text("Disable") }
+                                if (state.hasPinConfigured) {
+                                    TextButton(onClick = viewModel::disablePin) { Text("Clear PIN") }
                                 }
                             }
                         }
@@ -784,11 +816,126 @@ private fun ConflictReviewCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun AccountSettingsScreen(
+    onBack: () -> Unit,
+    onOpenCloudSync: () -> Unit,
+    viewModel: SettingsViewModel = hiltViewModel()
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var showLoadDemoConfirm by remember { mutableStateOf(false) }
+    var showRemoveDemoConfirm by remember { mutableStateOf(false) }
+
+    Scaffold(
+        containerColor = HisabTheme.colors.background,
+        topBar = {
+            TopAppBar(
+                title = { Text("Account Settings") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = HisabTheme.colors.background)
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (state.statusMessage != null) {
+                item {
+                    HisabCard {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(state.statusMessage.orEmpty(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            TextButton(onClick = viewModel::clearMessage) { Text("OK") }
+                        }
+                    }
+                }
+            }
+
+            item {
+                HisabCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Cloud Session & Device Sync", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (state.isSignedIn) "Signed in as ${state.userEmail}" else "Offline mode active (local Room ledger)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HisabTheme.colors.textSecondary
+                        )
+                        OutlinedButton(onClick = onOpenCloudSync, shape = RoundedCornerShape(12.dp)) {
+                            Text("Manage Cloud Backup & Sync")
+                        }
+                    }
+                }
+            }
+
+            item {
+                HisabCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Demo Dataset", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Load or remove clearly labeled (Demo) sample accounts and transactions for exploring Hisab 360. Your real accounts are kept separate.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HisabTheme.colors.textSecondary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { showLoadDemoConfirm = true },
+                                enabled = !state.isDemoLoaded,
+                                shape = RoundedCornerShape(12.dp)
+                            ) { Text("Load Demo Data") }
+                            OutlinedButton(
+                                onClick = { showRemoveDemoConfirm = true },
+                                enabled = state.isDemoLoaded,
+                                shape = RoundedCornerShape(12.dp)
+                            ) { Text("Remove Demo") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showLoadDemoConfirm) {
+        ConfirmationDialog(
+            title = "Load Demo Sample Data?",
+            message = "This adds sample (Demo) accounts, UPI links, and transactions to your ledger. Your existing real accounts and balances are not overwritten, and you can remove demo data anytime.",
+            confirmLabel = "Load Demo Data",
+            onConfirm = {
+                viewModel.loadDemoData()
+                showLoadDemoConfirm = false
+            },
+            onDismiss = { showLoadDemoConfirm = false }
+        )
+    }
+
+    if (showRemoveDemoConfirm) {
+        ConfirmationDialog(
+            title = "Remove Demo Dataset?",
+            message = "This reverses sample demo transactions and removes demo accounts and UPI apps without affecting your real accounts.",
+            confirmLabel = "Remove Demo",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.removeDemoData()
+                showRemoveDemoConfirm = false
+            },
+            onDismiss = { showRemoveDemoConfirm = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun SmsSettingsScreen(
     onBack: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var showAddSenderDialog by remember { mutableStateOf(false) }
     val smsPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
@@ -806,47 +953,144 @@ fun SmsSettingsScreen(
             )
         }
     ) { padding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp),
+                .padding(padding),
+            contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            HisabCard {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Privacy & Explicit Consent", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Hisab 360 works 100% offline without SMS permissions. If you opt in, only bank transaction alerts (debits, credits, UPI, card spends, EMIs) are parsed on-device. OTPs, verification codes, and personal messages are strictly ignored and never stored.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = HisabTheme.colors.textSecondary
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Enable Bank SMS Detection", style = MaterialTheme.typography.bodyMedium)
-                        Switch(
-                            checked = state.smsConsentGranted,
-                            onCheckedChange = { enabled ->
-                                if (enabled && !state.hasSmsPermission) {
-                                    smsPermLauncher.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS))
-                                } else {
-                                    viewModel.setSmsConsent(enabled)
+            item {
+                HisabCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Privacy & Explicit Consent", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Hisab 360 works 100% offline without SMS permissions. If you opt in, only bank transaction alerts (debits, credits, UPI, card spends, EMIs) are parsed on-device. OTPs, verification codes, and personal messages are strictly ignored and never stored.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HisabTheme.colors.textSecondary
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Enable Bank SMS Detection", style = MaterialTheme.typography.bodyMedium)
+                            Switch(
+                                checked = state.smsConsentGranted,
+                                onCheckedChange = { enabled ->
+                                    if (enabled && !state.hasSmsPermission) {
+                                        smsPermLauncher.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS))
+                                    } else {
+                                        viewModel.setSmsConsent(enabled)
+                                    }
+                                }
+                            )
+                        }
+                        Button(
+                            onClick = viewModel::scanRecentSmsNow,
+                            enabled = state.smsConsentGranted && state.hasSmsPermission,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Scan Last 30 Days Bank SMS")
+                        }
+                        if (state.statusMessage != null) {
+                            Text(state.statusMessage.orEmpty(), style = MaterialTheme.typography.bodySmall, color = HisabTheme.colors.income)
+                        }
+                    }
+                }
+            }
+
+            item {
+                HisabCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Manage Bank Senders", style = MaterialTheme.typography.titleMedium)
+                            TextButton(onClick = { showAddSenderDialog = true }) {
+                                Text("+ Add Sender")
+                            }
+                        }
+                        Text(
+                            "Only SMS from enabled sender IDs are parsed. Toggle off any sender you want to ignore.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HisabTheme.colors.textSecondary
+                        )
+                        state.smsSenderRules.forEachIndexed { index, rule ->
+                            if (index > 0) {
+                                HorizontalDivider(color = HisabTheme.colors.border.copy(alpha = 0.5f))
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(rule.senderId, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(rule.label, style = MaterialTheme.typography.bodySmall, color = HisabTheme.colors.textSecondary)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (!rule.isDefault) {
+                                        IconButton(onClick = { viewModel.removeSmsSender(rule.senderId) }) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DeleteOutline,
+                                                contentDescription = "Remove ${rule.senderId}",
+                                                tint = HisabTheme.colors.expense
+                                            )
+                                        }
+                                    }
+                                    Switch(
+                                        checked = rule.enabled,
+                                        onCheckedChange = { viewModel.toggleSmsSender(rule.senderId) }
+                                    )
                                 }
                             }
-                        )
-                    }
-                    Button(
-                        onClick = viewModel::scanRecentSmsNow,
-                        enabled = state.smsConsentGranted && state.hasSmsPermission,
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Scan Last 30 Days Bank SMS")
-                    }
-                    if (state.statusMessage != null) {
-                        Text(state.statusMessage.orEmpty(), style = MaterialTheme.typography.bodySmall, color = HisabTheme.colors.income)
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showAddSenderDialog) {
+        var senderIdInput by remember { mutableStateOf("") }
+        var labelInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddSenderDialog = false },
+            title = { Text("Add Bank Sender ID") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = senderIdInput,
+                        onValueChange = { senderIdInput = it },
+                        label = { Text("Sender ID / Keyword") },
+                        placeholder = { Text("e.g., IDFC, YESB, PNB, PAYTM") },
+                        shape = RoundedCornerShape(12.dp),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = labelInput,
+                        onValueChange = { labelInput = it },
+                        label = { Text("Bank / Label (Optional)") },
+                        placeholder = { Text("e.g., IDFC First Bank") },
+                        shape = RoundedCornerShape(12.dp),
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.addSmsSender(senderIdInput, labelInput)
+                        showAddSenderDialog = false
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("Add") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddSenderDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 

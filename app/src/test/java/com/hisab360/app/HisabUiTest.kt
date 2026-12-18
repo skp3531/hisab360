@@ -1,10 +1,20 @@
 package com.hisab360.app
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import com.hisab360.app.core.database.AccountStatus
+import com.hisab360.app.core.database.AccountType
+import com.hisab360.app.core.database.TransactionType
+import com.hisab360.app.core.database.entity.AccountEntity
+import com.hisab360.app.core.database.entity.TransactionEntity
+import com.hisab360.app.core.designsystem.AccountCard
 import com.hisab360.app.core.designsystem.Hisab360Theme
 import com.hisab360.app.core.utilities.MoneyFormatter
 import com.hisab360.app.data.repository.DashboardSummary
@@ -13,6 +23,8 @@ import com.hisab360.app.feature.authentication.CloudAuthUiState
 import com.hisab360.app.feature.authentication.CloudLoginContent
 import com.hisab360.app.feature.dashboard.DashboardScreen
 import com.hisab360.app.feature.dashboard.DashboardUiState
+import com.hisab360.app.feature.dashboard.TransactionRowCard
+import com.hisab360.app.feature.reports.CategorySpendItem
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -175,5 +187,136 @@ class HisabUiTest {
         composeRule.onNodeWithText("Transfer").assertIsDisplayed()
         composeRule.onNodeWithText("Scan").assertIsDisplayed()
         composeRule.onNodeWithText("Monthly Surplus").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
+    fun displaysBelowOnePercentCategoryAndFullAccountLabelsAt360dp() {
+        val now = System.currentTimeMillis()
+        val demoTxn = TransactionEntity(
+            id = "txn-demo-1",
+            userId = "u1",
+            sourceAccountId = "acc-1",
+            amountPaise = 9_500_000L,
+            type = TransactionType.INCOME,
+            categoryName = "Salary",
+            merchant = "Employer Payroll",
+            effectiveAt = now,
+            isDemoData = true,
+            createdAt = now,
+            updatedAt = now
+        )
+        composeRule.setContent {
+            Hisab360Theme(darkTheme = false) {
+                DashboardScreen(
+                    state = DashboardUiState(
+                        summary = DashboardSummary(
+                            totalAvailableBalancePaise = 12_950_000L,
+                            monthlyIncomePaise = 9_500_000L,
+                            monthlyExpensesPaise = 1_002_000L,
+                            monthlySurplusPaise = 8_498_000L,
+                            netWorthPaise = 12_950_000L
+                        ),
+                        accounts = listOf(
+                            AccountEntity(
+                                id = "acc-1",
+                                userId = "u1",
+                                name = "HDFC Salary (Demo)",
+                                bankName = "HDFC Bank",
+                                type = AccountType.SAVINGS,
+                                maskedNumber = "•••• 4821",
+                                openingBalancePaise = 12_500_000L,
+                                openingDateEpochMillis = now,
+                                currentBalancePaise = 12_500_000L,
+                                reconciledBalancePaise = 12_500_000L,
+                                status = AccountStatus.ACTIVE,
+                                createdAt = now,
+                                updatedAt = now
+                            )
+                        ),
+                        topCategories = listOf(
+                            CategorySpendItem("Rent", 1_000_000L, 100),
+                            CategorySpendItem("Bank Charges", 2_000L, 0)
+                        ),
+                        recentTransactions = listOf(demoTxn)
+                    ),
+                    onPreviousMonth = {},
+                    onNextMonth = {},
+                    onSelectAccount = {},
+                    onOpenActivity = {},
+                    onOpenEmis = {},
+                    onOpenAccounts = {},
+                    onQuickAddExpense = {}
+                )
+            }
+        }
+
+        composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasText("₹20 (<1%)"))
+        composeRule.onNodeWithText("₹20 (<1%)").assertIsDisplayed()
+        composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasText("Demo"))
+        composeRule.onNodeWithText("+₹95,000.00").assertIsDisplayed()
+        val accountNodes = composeRule.onAllNodesWithText("HDFC Salary (Demo)")
+        val count = accountNodes.fetchSemanticsNodes().size
+        assertTrue(count >= 1)
+        val anyDisplayed = (0 until count).any { idx ->
+            runCatching { accountNodes[idx].assertIsDisplayed() }.isSuccess
+        }
+        assertTrue("Expected HDFC Salary (Demo) badge to be displayed", anyDisplayed)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
+    fun transactionRowCardRendersFullCashWalletDemoNameAndAmountAt360dp() {
+        val now = System.currentTimeMillis()
+        val txn = TransactionEntity(
+            id = "txn-cash-1",
+            userId = "u1",
+            sourceAccountId = "acc-cash",
+            amountPaise = 500_000L,
+            type = TransactionType.EXPENSE,
+            categoryName = "Groceries",
+            merchant = "DMart Ready",
+            effectiveAt = now,
+            isDemoData = true,
+            createdAt = now,
+            updatedAt = now
+        )
+        composeRule.setContent {
+            Hisab360Theme(darkTheme = true) {
+                TransactionRowCard(
+                    txn = txn,
+                    accountName = "Cash Wallet (Demo)",
+                    onClick = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("DMart Ready").assertIsDisplayed()
+        composeRule.onNodeWithText("Cash Wallet (Demo)").assertIsDisplayed()
+        composeRule.onNodeWithText("-₹5,000.00").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
+    fun accountCardRendersFullDemoWalletNameAndAmountAt360dp() {
+        composeRule.setContent {
+            Hisab360Theme(darkTheme = true) {
+                AccountCard(
+                    name = "Cash Wallet (Demo)",
+                    subtitle = "CASH",
+                    balancePaise = 950_000L,
+                    isCash = true,
+                    isArchived = false,
+                    includeInNetWorth = false,
+                    onReconcile = {},
+                    onToggleIncludeInNetWorth = {},
+                    onToggleArchive = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Cash Wallet (Demo)").assertIsDisplayed()
+        composeRule.onNodeWithText("Excluded from Net Worth").assertIsDisplayed()
+        composeRule.onNodeWithText("₹9,500.00").assertIsDisplayed()
     }
 }

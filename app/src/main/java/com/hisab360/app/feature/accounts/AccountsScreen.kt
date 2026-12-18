@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.CreditCard
@@ -30,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -82,6 +85,15 @@ fun AccountsScreen(
     val cashWallets = remember(state.accounts) {
         state.accounts.filter { it.type == AccountType.CASH || it.type == AccountType.WALLET }
     }
+    val activeAccounts = remember(state.accounts) {
+        state.accounts.filter { it.status == AccountStatus.ACTIVE }
+    }
+    val activeBankCount = remember(activeAccounts) {
+        activeAccounts.count { it.type != AccountType.CASH && it.type != AccountType.WALLET }
+    }
+    val activeCashWalletCount = remember(activeAccounts) {
+        activeAccounts.count { it.type == AccountType.CASH || it.type == AccountType.WALLET }
+    }
     val totalAvailablePaise = remember(state.accounts) {
         state.accounts
             .filter { it.status == AccountStatus.ACTIVE && it.includeInTotalBalance }
@@ -98,7 +110,7 @@ fun AccountsScreen(
         item {
             AppHeader(
                 title = "My Accounts",
-                subtitle = "${state.accounts.count { it.status == AccountStatus.ACTIVE }} active accounts"
+                subtitle = pluralizeCount(activeAccounts.size, "active account", "active accounts")
             )
         }
 
@@ -120,7 +132,7 @@ fun AccountsScreen(
             SummaryCard(
                 title = "Total Available Balance",
                 value = MoneyFormatter.formatInr(totalAvailablePaise),
-                supportingText = "${bankAccounts.size} bank accounts • ${cashWallets.size} cash & wallets • ${state.cards.size} cards"
+                supportingText = "${pluralizeCount(activeBankCount, "bank account", "bank accounts")} • ${pluralizeCount(activeCashWalletCount, "cash & wallet", "cash & wallets")} • ${pluralizeCount(state.cards.size, "card", "cards")}"
             )
         }
 
@@ -153,7 +165,9 @@ fun AccountsScreen(
                     balancePaise = acc.currentBalancePaise,
                     isCash = false,
                     isArchived = acc.status == AccountStatus.ARCHIVED,
+                    includeInNetWorth = acc.includeInTotalBalance,
                     onReconcile = { reconcileTarget = acc },
+                    onToggleIncludeInNetWorth = { viewModel.toggleIncludeInNetWorth(acc) },
                     onToggleArchive = { viewModel.toggleArchiveAccount(acc) }
                 )
             }
@@ -187,7 +201,9 @@ fun AccountsScreen(
                     balancePaise = wallet.currentBalancePaise,
                     isCash = true,
                     isArchived = wallet.status == AccountStatus.ARCHIVED,
+                    includeInNetWorth = wallet.includeInTotalBalance,
                     onReconcile = { reconcileTarget = wallet },
+                    onToggleIncludeInNetWorth = { viewModel.toggleIncludeInNetWorth(wallet) },
                     onToggleArchive = { viewModel.toggleArchiveAccount(wallet) }
                 )
             }
@@ -353,12 +369,16 @@ fun AccountsScreen(
         var masked by remember { mutableStateOf("") }
         var opening by remember { mutableStateOf("0") }
         var type by remember { mutableStateOf(AccountType.SAVINGS) }
+        var includeInNetWorth by remember { mutableStateOf(true) }
 
         AlertDialog(
             onDismissRequest = { showAddAccount = false },
             title = { Text("Add Account") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Account Nickname") }, placeholder = { Text("e.g., HDFC Salary") }, shape = RoundedCornerShape(12.dp), singleLine = true)
                     OutlinedTextField(value = bank, onValueChange = { bank = it }, label = { Text("Bank / Institution") }, placeholder = { Text("e.g., HDFC Bank") }, shape = RoundedCornerShape(12.dp), singleLine = true)
                     OutlinedTextField(value = masked, onValueChange = { masked = it }, label = { Text("Last 4 digits (Optional)") }, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
@@ -375,12 +395,20 @@ fun AccountsScreen(
                             FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t.name) })
                         }
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Include in Net Worth", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = includeInNetWorth, onCheckedChange = { includeInNetWorth = it })
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.addAccount(name, bank, type, masked, opening)
+                        viewModel.addAccount(name, bank, type, masked, opening, includeInNetWorth)
                         showAddAccount = false
                     },
                     shape = RoundedCornerShape(12.dp)
@@ -615,3 +643,6 @@ fun AccountsScreen(
         )
     }
 }
+
+private fun pluralizeCount(count: Int, singular: String, plural: String): String =
+    if (count == 1) "$count $singular" else "$count $plural"

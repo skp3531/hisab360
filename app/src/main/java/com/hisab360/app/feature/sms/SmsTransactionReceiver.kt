@@ -41,10 +41,11 @@ class SmsTransactionReceiver : BroadcastReceiver() {
                 val accounts = db.accountDao().getAllOnce(userId)
                 val cards = db.creditCardDao().getCardsOnce(userId)
 
+                val enabledSenders = prefs.getEnabledSmsSenders()
                 for (sms in messages) {
                     val sender = sms.originatingAddress.orEmpty()
                     val body = sms.messageBody.orEmpty()
-                    val parsed = BankSmsParser.parse(sender, body) ?: continue
+                    val parsed = BankSmsParser.parseIfAllowed(sender, body, enabledSenders) ?: continue
                     val ts = sms.timestampMillis.takeIf { it > 0L } ?: DateTimeUtils.nowEpochMillis()
 
                     val matchedCard = if (parsed.maskedLast4.isNotBlank() &&

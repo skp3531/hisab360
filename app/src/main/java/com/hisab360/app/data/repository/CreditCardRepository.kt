@@ -85,7 +85,9 @@ class CreditCardRepository @Inject constructor(
         categoryName: String,
         merchant: String,
         description: String = "",
-        effectiveAtMillis: Long = DateTimeUtils.nowEpochMillis()
+        effectiveAtMillis: Long = DateTimeUtils.nowEpochMillis(),
+        sourceFingerprint: String? = null,
+        isRecurringInstance: Boolean = false
     ): CardTransactionEntity {
         val card = cardDao.getCardById(creditCardId) ?: error("Credit card not found")
         val now = DateTimeUtils.nowEpochMillis()
@@ -97,7 +99,9 @@ class CreditCardRepository @Inject constructor(
             merchant = merchant,
             description = description.ifBlank { "Card spend on ${card.nickname}" },
             effectiveAtMillis = effectiveAtMillis,
-            paymentMethod = PaymentMethod.CREDIT_CARD
+            paymentMethod = PaymentMethod.CREDIT_CARD,
+            sourceFingerprint = sourceFingerprint,
+            isRecurringInstance = isRecurringInstance
         )
         val cardTxn = CardTransactionEntity(
             id = UuidProvider.newUuid(),

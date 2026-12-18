@@ -315,14 +315,14 @@ fun InsightsScreen(
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(cat.categoryName, style = MaterialTheme.typography.titleSmall, color = HisabTheme.colors.textPrimary)
                                     Text(
-                                        "${MoneyFormatter.formatInr(cat.totalPaise, showPaise = false)} (${cat.percentage}%)",
+                                        "${MoneyFormatter.formatInr(cat.totalPaise, showPaise = false)} (${cat.formattedPercentage})",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = HisabTheme.colors.textSecondary,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
                                 LinearProgressIndicator(
-                                    progress = { (cat.percentage / 100f).coerceIn(0f, 1f) },
+                                    progress = { cat.progressFraction },
                                     modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(6.dp)),
                                     color = HisabTheme.colors.accent,
                                     trackColor = HisabTheme.colors.surfaceMuted

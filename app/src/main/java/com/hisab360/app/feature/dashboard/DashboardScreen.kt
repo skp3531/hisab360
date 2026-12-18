@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -291,14 +293,14 @@ fun DashboardScreen(
                                         color = HisabTheme.colors.textPrimary
                                     )
                                     Text(
-                                        text = "${MoneyFormatter.formatInr(cat.totalPaise, showPaise = false)} (${cat.percentage}%)",
+                                        text = "${MoneyFormatter.formatInr(cat.totalPaise, showPaise = false)} (${cat.formattedPercentage})",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = HisabTheme.colors.textSecondary,
                                         fontWeight = FontWeight.Medium
                                     )
                                 }
                                 LinearProgressIndicator(
-                                    progress = { (cat.percentage / 100f).coerceIn(0f, 1f) },
+                                    progress = { cat.progressFraction },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(6.dp)
@@ -424,6 +426,7 @@ private fun HorizontalComparisonBar(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TransactionRowCard(
     txn: TransactionEntity,
@@ -503,34 +506,52 @@ fun TransactionRowCard(
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = txn.merchant.ifBlank { txn.categoryName },
                     style = MaterialTheme.typography.titleMedium,
                     color = HisabTheme.colors.textPrimary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                val subtitleParts = buildList {
-                    add(if (txn.type == TransactionType.TRANSFER) "Internal Transfer" else txn.categoryName)
-                    add(DateTimeUtils.formatDate(txn.effectiveAt))
-                    if (!accountName.isNullOrBlank()) add(accountName)
-                    if (txn.isDemoData) add("Demo")
-                }
+                val categoryAndDate = listOf(
+                    if (txn.type == TransactionType.TRANSFER) "Internal Transfer" else txn.categoryName,
+                    DateTimeUtils.formatDate(txn.effectiveAt)
+                ).joinToString(" • ")
                 Text(
-                    text = subtitleParts.joinToString(" • "),
+                    text = categoryAndDate,
                     style = MaterialTheme.typography.bodySmall,
-                    color = HisabTheme.colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = HisabTheme.colors.textSecondary
                 )
-                if (txn.verificationStatus != VerificationStatus.VERIFIED || isReversal) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    StatusBadge(
-                        label = if (isReversal) "REVERSAL" else txn.verificationStatus.name.replace('_', ' '),
-                        containerColor = HisabTheme.colors.warningBg,
-                        contentColor = if (HisabTheme.colors.isDark) HisabTheme.colors.warning else Color(0xFF92400E)
-                    )
+                val hasAccountPill = !accountName.isNullOrBlank()
+                val hasStatusBadge = txn.verificationStatus != VerificationStatus.VERIFIED || isReversal
+                if (hasAccountPill || txn.isDemoData || hasStatusBadge) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (hasAccountPill) {
+                            StatusBadge(
+                                label = accountName!!,
+                                containerColor = HisabTheme.colors.surfaceMuted,
+                                contentColor = HisabTheme.colors.textSecondary
+                            )
+                        }
+                        if (txn.isDemoData) {
+                            StatusBadge(
+                                label = "Demo",
+                                containerColor = HisabTheme.colors.accentContainer,
+                                contentColor = HisabTheme.colors.accent
+                            )
+                        }
+                        if (hasStatusBadge) {
+                            StatusBadge(
+                                label = if (isReversal) "REVERSAL" else txn.verificationStatus.name.replace('_', ' '),
+                                containerColor = HisabTheme.colors.warningBg,
+                                contentColor = if (HisabTheme.colors.isDark) HisabTheme.colors.warning else Color(0xFF92400E)
+                            )
+                        }
+                    }
                 }
             }
             Spacer(modifier = Modifier.width(8.dp))
@@ -538,7 +559,9 @@ fun TransactionRowCard(
                 text = formattedAmount,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = amountColor
+                color = amountColor,
+                softWrap = false,
+                maxLines = 1
             )
         }
     }

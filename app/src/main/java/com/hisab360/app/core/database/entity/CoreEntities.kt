@@ -83,7 +83,10 @@ data class AccountEntity(
     val deletedAt: Long? = null,
     val syncState: SyncState = SyncState.PENDING,
     val version: Long = 1L
-)
+) {
+    val includeInNetWorth: Boolean
+        get() = includeInTotalBalance
+}
 
 @Entity(
     tableName = "payment_apps",

@@ -64,7 +64,8 @@ class AccountsViewModel @Inject constructor(
         bankName: String,
         type: AccountType,
         maskedNumber: String,
-        openingBalanceRaw: String
+        openingBalanceRaw: String,
+        includeInNetWorth: Boolean = true
     ) {
         if (name.isBlank()) {
             message.value = "Account name is required"
@@ -82,7 +83,8 @@ class AccountsViewModel @Inject constructor(
                     type = type,
                     maskedNumber = maskedNumber,
                     openingBalancePaise = paise,
-                    openingDateEpochMillis = DateTimeUtils.nowEpochMillis()
+                    openingDateEpochMillis = DateTimeUtils.nowEpochMillis(),
+                    includeInTotalBalance = includeInNetWorth
                 )
             }.onSuccess {
                 message.value = "Account '${it.name}' added with balanced opening entry"
@@ -108,6 +110,18 @@ class AccountsViewModel @Inject constructor(
             val next = if (account.status == AccountStatus.ACTIVE) AccountStatus.ARCHIVED else AccountStatus.ACTIVE
             ledgerRepository.updateAccountStatus(account.id, next)
             message.value = "${account.name} marked ${next.name.lowercase()}"
+        }
+    }
+
+    fun toggleIncludeInNetWorth(account: AccountEntity) {
+        viewModelScope.launch {
+            val nextInclude = !account.includeInTotalBalance
+            ledgerRepository.updateAccountIncludeInNetWorth(account.id, nextInclude)
+            message.value = if (nextInclude) {
+                "${account.name} included in Net Worth & Total Balance"
+            } else {
+                "${account.name} excluded from Net Worth & Total Balance"
+            }
         }
     }
 

@@ -8,7 +8,9 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.hisab360.app.core.security.SecurityPreferences
 import com.hisab360.app.core.sync.SyncWorker
+import com.hisab360.app.core.sync.WeeklyBackupWorker
 import com.hisab360.app.feature.notifications.ReminderNotificationManager
 import com.hisab360.app.feature.notifications.ReminderSyncWorker
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -21,6 +23,7 @@ class Hisab360App : Application(), Configuration.Provider {
 
     @Inject lateinit var workerFactory: HiltWorkerFactory
     @Inject lateinit var notificationManager: ReminderNotificationManager
+    @Inject lateinit var prefs: SecurityPreferences
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -56,5 +59,15 @@ class Hisab360App : Application(), Configuration.Provider {
             ExistingPeriodicWorkPolicy.KEEP,
             syncWork
         )
+
+        if (prefs.weeklyAutoBackupEnabled.value) {
+            val weeklyBackupWork = PeriodicWorkRequestBuilder<WeeklyBackupWorker>(7, TimeUnit.DAYS)
+                .build()
+            workManager.enqueueUniquePeriodicWork(
+                WeeklyBackupWorker.WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                weeklyBackupWork
+            )
+        }
     }
 }

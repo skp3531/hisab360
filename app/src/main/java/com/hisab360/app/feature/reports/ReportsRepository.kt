@@ -17,12 +17,23 @@ import kotlinx.coroutines.flow.flatMapLatest
 import java.time.YearMonth
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.roundToInt
 
 data class CategorySpendItem(
     val categoryName: String,
     val totalPaise: Long,
     val percentage: Int
-)
+) {
+    val formattedPercentage: String
+        get() = if (totalPaise > 0L && percentage <= 0) "<1%" else "$percentage%"
+
+    val progressFraction: Float
+        get() = when {
+            totalPaise <= 0L -> 0f
+            percentage <= 0 -> 0.01f
+            else -> (percentage / 100f).coerceIn(0f, 1f)
+        }
+}
 
 data class ChannelSpendItem(
     val label: String,
@@ -119,7 +130,7 @@ class ReportsRepository @Inject constructor(
                 .groupBy { it.categoryName }
                 .map { (cat, list) ->
                     val sum = list.sumOf { it.amountPaise }
-                    val pct = if (grossExpense > 0L) ((sum * 100L) / grossExpense).toInt() else 0
+                    val pct = if (grossExpense > 0L) ((sum * 100.0) / grossExpense).roundToInt().coerceIn(0, 100) else 0
                     CategorySpendItem(cat, sum, pct)
                 }
                 .sortedByDescending { it.totalPaise }

@@ -97,6 +97,17 @@ class ActivityViewModel @Inject constructor(
         }
     }
 
+    fun approveAllPendingTransactions() {
+        viewModelScope.launch {
+            val count = ledgerRepository.verifyAllPendingTransactions()
+            statusMessage.value = if (count > 0) {
+                "Approved $count pending transaction(s)"
+            } else {
+                "No pending transactions to approve"
+            }
+        }
+    }
+
     fun reverseTransaction(txnId: String, reason: String) {
         viewModelScope.launch {
             runCatching {

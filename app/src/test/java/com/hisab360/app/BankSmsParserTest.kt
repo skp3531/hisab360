@@ -47,4 +47,13 @@ class BankSmsParserTest {
         assertEquals(TransactionType.INCOME, creditParsed!!.transactionType)
         assertEquals("Salary", creditParsed.suggestedCategory)
     }
+
+    @Test
+    fun filtersByAllowedBankSenders() {
+        val sms = "Rs. 450.00 debited from A/c XX4821 to VPA swiggy@icici via UPI. Ref No 435198234112."
+        assertNotNull(BankSmsParser.parseIfAllowed("VM-HDFCBK", sms, setOf("HDFC", "UPI")))
+        assertNull(BankSmsParser.parseIfAllowed("VM-HDFCBK", sms, setOf("SBI", "ICICI", "UPI")))
+        assertNotNull(BankSmsParser.parseIfAllowed("AD-IDFCBK", sms, setOf("IDFC")))
+        assertNull(BankSmsParser.parseIfAllowed("VM-HDFCBK", sms, emptySet()))
+    }
 }

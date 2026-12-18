@@ -9,6 +9,7 @@ import com.hisab360.app.core.utilities.MoneyFormatter
 import com.hisab360.app.data.repository.BudgetRepository
 import com.hisab360.app.data.repository.LedgerRepository
 import com.hisab360.app.data.repository.MonthlyBudgetOverview
+import com.hisab360.app.data.repository.SuggestedBudget
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +25,7 @@ import javax.inject.Inject
 data class BudgetsUiState(
     val selectedMonth: YearMonth = DateTimeUtils.currentYearMonthIst(),
     val overview: MonthlyBudgetOverview? = null,
+    val lastMonthSuggestion: SuggestedBudget? = null,
     val expenseCategories: List<CategoryEntity> = emptyList(),
     val message: String? = null
 )
@@ -42,15 +44,21 @@ class BudgetsViewModel @Inject constructor(
         budgetRepository.observeMonthlyBudgetOverview(ym)
     }
 
+    private val suggestionFlow = selectedMonth.flatMapLatest { ym ->
+        budgetRepository.observeSuggestedBudgetFromPreviousMonth(ym)
+    }
+
     val uiState: StateFlow<BudgetsUiState> = combine(
         selectedMonth,
         overviewFlow,
+        suggestionFlow,
         ledgerRepository.observeCategories(),
         message
-    ) { ym, overview, cats, msg ->
+    ) { ym, overview, suggestion, cats, msg ->
         BudgetsUiState(
             selectedMonth = ym,
             overview = overview,
+            lastMonthSuggestion = suggestion,
             expenseCategories = cats.filter { it.kind == CategoryKind.EXPENSE },
             message = msg
         )
@@ -92,6 +100,11 @@ class BudgetsViewModel @Inject constructor(
             ledgerRepository.addCustomCategory(name, CategoryKind.EXPENSE)
             message.value = "Custom category '$name' added"
         }
+    }
+
+    fun notifyNoLastMonthData() {
+        val prevMonth = DateTimeUtils.formatMonthYear(selectedMonth.value.minusMonths(1))
+        message.value = "No spending data found for $prevMonth to auto-suggest."
     }
 
     fun clearMessage() {

@@ -15,9 +15,11 @@ sealed class HisabTab(val route: String, val label: String) {
 sealed class HisabRoute(val route: String) {
     data object Emis : HisabRoute("emis")
     data object Budgets : HisabRoute("budgets")
+    data object Recurring : HisabRoute("recurring")
     data object Reports : HisabRoute("reports")
     data object ImportStatement : HisabRoute("import_statement")
     data object CloudSync : HisabRoute("cloud_sync")
+    data object AccountSettings : HisabRoute("account_settings")
     data object SecuritySettings : HisabRoute("security_settings")
     data object SmsSettings : HisabRoute("sms_settings")
 }

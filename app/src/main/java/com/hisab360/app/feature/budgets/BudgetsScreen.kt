@@ -61,6 +61,7 @@ fun BudgetsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showEditBudget by remember { mutableStateOf(false) }
+    var prefillFromLastMonth by remember { mutableStateOf(false) }
     var showAddCat by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -75,8 +76,11 @@ fun BudgetsScreen(
                 },
                 actions = {
                     TextButton(onClick = { showAddCat = true }) { Text("+ Category") }
-                    TextButton(onClick = { showEditBudget = true }) {
-                        Text(if (state.overview == null) "Set Budget" else "Set Budget")
+                    TextButton(onClick = {
+                        prefillFromLastMonth = false
+                        showEditBudget = true
+                    }) {
+                        Text("Set Budget")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = HisabTheme.colors.background)
@@ -113,13 +117,35 @@ fun BudgetsScreen(
             if (overview == null) {
                 item {
                     HisabCard {
-                        EmptyStateView(
-                            title = "No budget set for this month",
-                            subtitle = "Set a monthly budget and optional category caps to monitor spending.",
-                            icon = Icons.Outlined.Savings,
-                            actionLabel = "Set Budget",
-                            onAction = { showEditBudget = true }
-                        )
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            EmptyStateView(
+                                title = "No budget set for this month",
+                                subtitle = "Set a monthly budget and optional category caps to monitor spending.",
+                                icon = Icons.Outlined.Savings,
+                                actionLabel = "Set Budget",
+                                onAction = {
+                                    prefillFromLastMonth = false
+                                    showEditBudget = true
+                                }
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    if (state.lastMonthSuggestion != null) {
+                                        prefillFromLastMonth = true
+                                        showEditBudget = true
+                                    } else {
+                                        viewModel.notifyNoLastMonthData()
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.padding(bottom = 20.dp)
+                            ) {
+                                Text("Auto-suggest from last month")
+                            }
+                        }
                     }
                 }
             } else {
@@ -171,25 +197,77 @@ fun BudgetsScreen(
     }
 
     if (showEditBudget) {
-        var overall by remember {
+        val suggestion = state.lastMonthSuggestion
+        var overall by remember(showEditBudget, prefillFromLastMonth) {
             mutableStateOf(
-                state.overview?.overallLimitPaise?.let { MoneyFormatter.paiseToPlainDecimal(it) } ?: "40000"
+                if (prefillFromLastMonth && suggestion != null) {
+                    MoneyFormatter.paiseToPlainDecimal(suggestion.overallLimitPaise)
+                } else {
+                    state.overview?.overallLimitPaise?.let { MoneyFormatter.paiseToPlainDecimal(it) } ?: "40000"
+                }
             )
         }
-        var threshold by remember { mutableStateOf((state.overview?.alertThresholdPercent ?: 80).toString()) }
-        val catInputs = remember {
+        var threshold by remember(showEditBudget) {
+            mutableStateOf((state.overview?.alertThresholdPercent ?: 80).toString())
+        }
+        var suggestionNote by remember(showEditBudget) {
+            mutableStateOf(
+                if (prefillFromLastMonth && suggestion != null) {
+                    "Pre-filled from ${DateTimeUtils.formatMonthYear(suggestion.sourceMonth)} spending"
+                } else null
+            )
+        }
+        val catInputs = remember(showEditBudget, prefillFromLastMonth) {
             mutableStateMapOf<String, String>().apply {
-                state.overview?.categoryProgress?.forEach {
-                    put(it.categoryName, MoneyFormatter.paiseToPlainDecimal(it.limitPaise))
+                if (prefillFromLastMonth && suggestion != null) {
+                    suggestion.categoryLimits.forEach { (cat, paise) ->
+                        put(cat, MoneyFormatter.paiseToPlainDecimal(paise))
+                    }
+                } else {
+                    state.overview?.categoryProgress?.forEach {
+                        put(it.categoryName, MoneyFormatter.paiseToPlainDecimal(it.limitPaise))
+                    }
                 }
             }
         }
 
         AlertDialog(
-            onDismissRequest = { showEditBudget = false },
+            onDismissRequest = {
+                prefillFromLastMonth = false
+                showEditBudget = false
+            },
             title = { Text("Configure Monthly Budget") },
             text = {
-                LazyColumn(modifier = Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(modifier = Modifier.heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        OutlinedButton(
+                            onClick = {
+                                if (suggestion != null) {
+                                    overall = MoneyFormatter.paiseToPlainDecimal(suggestion.overallLimitPaise)
+                                    catInputs.clear()
+                                    suggestion.categoryLimits.forEach { (cat, paise) ->
+                                        catInputs[cat] = MoneyFormatter.paiseToPlainDecimal(paise)
+                                    }
+                                    suggestionNote = "Pre-filled from ${DateTimeUtils.formatMonthYear(suggestion.sourceMonth)} spending"
+                                } else {
+                                    suggestionNote = "No spending data found for ${DateTimeUtils.formatMonthYear(state.selectedMonth.minusMonths(1))}"
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Auto-suggest from last month")
+                        }
+                    }
+                    if (suggestionNote != null) {
+                        item {
+                            Text(
+                                text = suggestionNote.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (suggestion != null) HisabTheme.colors.accent else HisabTheme.colors.warning
+                            )
+                        }
+                    }
                     item {
                         OutlinedTextField(
                             value = overall,
@@ -226,10 +304,16 @@ fun BudgetsScreen(
             confirmButton = {
                 Button(onClick = {
                     viewModel.saveBudget(overall, threshold.toIntOrNull() ?: 80, catInputs)
+                    prefillFromLastMonth = false
                     showEditBudget = false
                 }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { showEditBudget = false }) { Text("Cancel") } }
+            dismissButton = {
+                TextButton(onClick = {
+                    prefillFromLastMonth = false
+                    showEditBudget = false
+                }) { Text("Cancel") }
+            }
         )
     }
 

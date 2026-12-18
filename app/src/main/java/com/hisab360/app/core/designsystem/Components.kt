@@ -2,10 +2,13 @@ package com.hisab360.app.core.designsystem
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Inbox
@@ -197,17 +202,23 @@ fun BalanceCard(
     subtitle: String = "Total Balance",
     modifier: Modifier = Modifier
 ) {
+    val isDark = HisabTheme.colors.isDark
     val heroBrush = Brush.linearGradient(
-        colors = listOf(
-            Color(0xFF0F172A),
-            Color(0xFF0F3D34)
-        )
+        colors = if (isDark) {
+            listOf(Color(0xFF0A221C), Color(0xFF114B3E))
+        } else {
+            listOf(Color(0xFF0F172A), Color(0xFF0F3D34))
+        }
     )
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(heroBrush)
+            .then(
+                if (isDark) Modifier.border(1.dp, HisabTheme.colors.border, RoundedCornerShape(20.dp))
+                else Modifier
+            )
             .padding(20.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -292,8 +303,7 @@ fun SummaryCard(
                     text = supportingText,
                     style = MaterialTheme.typography.bodySmall,
                     color = HisabTheme.colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 2
                 )
             }
         }
@@ -359,6 +369,7 @@ fun <T> FilterChipsRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AccountCard(
     name: String,
@@ -366,7 +377,9 @@ fun AccountCard(
     balancePaise: Long,
     isCash: Boolean = false,
     isArchived: Boolean = false,
+    includeInNetWorth: Boolean = true,
     onReconcile: () -> Unit,
+    onToggleIncludeInNetWorth: () -> Unit = {},
     onToggleArchive: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -377,10 +390,11 @@ fun AccountCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Top
         ) {
             Box(
                 modifier = Modifier
+                    .padding(top = 2.dp)
                     .size(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(HisabTheme.colors.accentContainer),
@@ -394,55 +408,108 @@ fun AccountCard(
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = if (isArchived) "$name (Archived)" else name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = HisabTheme.colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = HisabTheme.colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = MoneyFormatter.formatInr(balancePaise),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (balancePaise >= 0) HisabTheme.colors.textPrimary else HisabTheme.colors.expense
-                )
-            }
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(
-                        imageVector = Icons.Outlined.MoreVert,
-                        contentDescription = "Account actions for $name",
-                        tint = HisabTheme.colors.textSecondary
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    DropdownMenuItem(
-                        text = { Text("Reconcile Balance") },
-                        onClick = {
-                            menuExpanded = false
-                            onReconcile()
-                        }
+                    Text(
+                        text = name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = HisabTheme.colors.textPrimary,
+                        modifier = Modifier.weight(1f)
                     )
-                    DropdownMenuItem(
-                        text = { Text(if (isArchived) "Restore Account" else "Archive Account") },
-                        onClick = {
-                            menuExpanded = false
-                            onToggleArchive()
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.MoreVert,
+                                contentDescription = "Account actions for $name",
+                                tint = HisabTheme.colors.textSecondary
+                            )
                         }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Reconcile Balance") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onReconcile()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Include in Net Worth") },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = if (includeInNetWorth) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
+                                        contentDescription = null,
+                                        tint = if (includeInNetWorth) HisabTheme.colors.accent else HisabTheme.colors.textSecondary
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onToggleIncludeInNetWorth()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isArchived) "Restore Account" else "Archive Account") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onToggleArchive()
+                                }
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HisabTheme.colors.textSecondary
+                        )
+                        if (isArchived || !includeInNetWorth) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (isArchived) {
+                                    StatusBadge(
+                                        label = "Archived",
+                                        containerColor = HisabTheme.colors.warningBg,
+                                        contentColor = HisabTheme.colors.warning
+                                    )
+                                }
+                                if (!includeInNetWorth) {
+                                    StatusBadge(
+                                        label = "Excluded from Net Worth",
+                                        containerColor = HisabTheme.colors.surfaceMuted,
+                                        contentColor = HisabTheme.colors.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = MoneyFormatter.formatInr(balancePaise),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (balancePaise >= 0) HisabTheme.colors.textPrimary else HisabTheme.colors.expense,
+                        softWrap = false,
+                        maxLines = 1
                     )
                 }
             }

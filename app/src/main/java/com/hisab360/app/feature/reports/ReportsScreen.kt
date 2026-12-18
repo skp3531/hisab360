@@ -39,9 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.hisab360.app.core.designsystem.ExpenseRed
 import com.hisab360.app.core.designsystem.HisabCard
-import com.hisab360.app.core.designsystem.IncomeGreen
 import androidx.compose.material3.TopAppBarDefaults
 import com.hisab360.app.core.designsystem.FilterChipsRow
 import com.hisab360.app.core.designsystem.HisabTheme
@@ -140,11 +138,11 @@ fun ReportsScreen(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Column {
                                 Text("Income", style = MaterialTheme.typography.labelSmall)
-                                Text(MoneyFormatter.formatInr(snap.incomePaise), color = IncomeGreen, fontWeight = FontWeight.Bold)
+                                Text(MoneyFormatter.formatInr(snap.incomePaise), color = HisabTheme.colors.income, fontWeight = FontWeight.Bold)
                             }
                             Column {
                                 Text("Expenses", style = MaterialTheme.typography.labelSmall)
-                                Text(MoneyFormatter.formatInr(snap.expensePaise), color = ExpenseRed, fontWeight = FontWeight.Bold)
+                                Text(MoneyFormatter.formatInr(snap.expensePaise), color = HisabTheme.colors.expense, fontWeight = FontWeight.Bold)
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text("Surplus (${snap.savingsRatePercent}%)", style = MaterialTheme.typography.labelSmall)
@@ -174,11 +172,11 @@ fun ReportsScreen(
                             Text("6-Month Cash Flow", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Box(modifier = Modifier.width(10.dp).height(10.dp).background(IncomeGreen, RoundedCornerShape(2.dp)))
+                                    Box(modifier = Modifier.width(10.dp).height(10.dp).background(HisabTheme.colors.income, RoundedCornerShape(2.dp)))
                                     Text("Income", style = MaterialTheme.typography.labelSmall)
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Box(modifier = Modifier.width(10.dp).height(10.dp).background(ExpenseRed, RoundedCornerShape(2.dp)))
+                                    Box(modifier = Modifier.width(10.dp).height(10.dp).background(HisabTheme.colors.expense, RoundedCornerShape(2.dp)))
                                     Text("Expense", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
@@ -197,7 +195,7 @@ fun ReportsScreen(
                                     Text(
                                         MoneyFormatter.formatCompactInr(pt.netSavingsPaise),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (pt.netSavingsPaise >= 0L) IncomeGreen else ExpenseRed
+                                        color = if (pt.netSavingsPaise >= 0L) HisabTheme.colors.income else HisabTheme.colors.expense
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Row(
@@ -209,13 +207,13 @@ fun ReportsScreen(
                                             modifier = Modifier
                                                 .width(12.dp)
                                                 .height((90 * incFrac).dp)
-                                                .background(IncomeGreen, RoundedCornerShape(4.dp))
+                                                .background(HisabTheme.colors.income, RoundedCornerShape(4.dp))
                                         )
                                         Box(
                                             modifier = Modifier
                                                 .width(12.dp)
                                                 .height((90 * expFrac).dp)
-                                                .background(ExpenseRed, RoundedCornerShape(4.dp))
+                                                .background(HisabTheme.colors.expense, RoundedCornerShape(4.dp))
                                         )
                                     }
                                     Spacer(Modifier.height(4.dp))
@@ -235,10 +233,10 @@ fun ReportsScreen(
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(cat.categoryName, style = MaterialTheme.typography.titleSmall)
-                                Text("${MoneyFormatter.formatInr(cat.totalPaise)} (${cat.percentage}%)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                Text("${MoneyFormatter.formatInr(cat.totalPaise)} (${cat.formattedPercentage})", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                             }
                             LinearProgressIndicator(
-                                progress = { (cat.percentage / 100f).coerceIn(0f, 1f) },
+                                progress = { cat.progressFraction },
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }

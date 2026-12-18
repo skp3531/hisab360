@@ -58,6 +58,9 @@ interface TransactionDao {
     @Query("UPDATE transactions SET verificationStatus = :status, updatedAt = :updatedAt, version = version + 1, syncState = 'PENDING' WHERE id = :transactionId")
     suspend fun updateVerificationStatus(transactionId: String, status: VerificationStatus, updatedAt: Long)
 
+    @Query("UPDATE transactions SET verificationStatus = 'VERIFIED', updatedAt = :updatedAt, version = version + 1, syncState = 'PENDING' WHERE userId = :userId AND verificationStatus = 'PENDING_REVIEW' AND deletedAt IS NULL")
+    suspend fun verifyAllPending(userId: String, updatedAt: Long): Int
+
     @Query("UPDATE transactions SET deletedAt = :deletedAt, updatedAt = :deletedAt, version = version + 1, syncState = 'PENDING' WHERE id = :transactionId")
     suspend fun softDelete(transactionId: String, deletedAt: Long)
 

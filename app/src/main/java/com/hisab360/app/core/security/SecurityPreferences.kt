@@ -8,10 +8,21 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
 
 enum class AppThemeMode { SYSTEM, LIGHT, DARK }
+
+@Serializable
+data class SmsSenderRule(
+    val senderId: String,
+    val label: String,
+    val enabled: Boolean = true,
+    val isDefault: Boolean = false
+)
 
 @Singleton
 class SecurityPreferences @Inject constructor(
@@ -31,6 +42,15 @@ class SecurityPreferences @Inject constructor(
 
     private val _smsConsentGranted = MutableStateFlow(prefs.getBoolean(KEY_SMS_CONSENT, false))
     val smsConsentGranted: StateFlow<Boolean> = _smsConsentGranted.asStateFlow()
+
+    private val _smsSenderRules = MutableStateFlow(readSmsSenderRules())
+    val smsSenderRules: StateFlow<List<SmsSenderRule>> = _smsSenderRules.asStateFlow()
+
+    private val _weeklyAutoBackupEnabled = MutableStateFlow(prefs.getBoolean(KEY_WEEKLY_AUTO_BACKUP, true))
+    val weeklyAutoBackupEnabled: StateFlow<Boolean> = _weeklyAutoBackupEnabled.asStateFlow()
+
+    private val _lastBackupTimestamp = MutableStateFlow(prefs.getLong(KEY_LAST_BACKUP_TS, 0L))
+    val lastBackupTimestamp: StateFlow<Long> = _lastBackupTimestamp.asStateFlow()
 
     private val _autoLockMinutes = MutableStateFlow(prefs.getInt(KEY_AUTO_LOCK_MIN, 1))
     val autoLockMinutes: StateFlow<Int> = _autoLockMinutes.asStateFlow()
@@ -98,6 +118,17 @@ class SecurityPreferences @Inject constructor(
         _isBiometricEnabled.value = enabled
     }
 
+    fun setAppLockEnabled(enabled: Boolean): Boolean {
+        if (enabled && !hasPinConfigured()) return false
+        prefs.edit().putBoolean(KEY_APP_LOCK_ENABLED, enabled).apply()
+        _isAppLockEnabled.value = enabled
+        if (!enabled) {
+            prefs.edit().putBoolean(KEY_BIOMETRIC_ENABLED, false).apply()
+            _isBiometricEnabled.value = false
+        }
+        return true
+    }
+
     fun setAutoLockMinutes(minutes: Int) {
         prefs.edit().putInt(KEY_AUTO_LOCK_MIN, minutes.coerceAtLeast(0)).apply()
         _autoLockMinutes.value = minutes.coerceAtLeast(0)
@@ -117,6 +148,63 @@ class SecurityPreferences @Inject constructor(
     fun setSmsConsentGranted(granted: Boolean) {
         prefs.edit().putBoolean(KEY_SMS_CONSENT, granted).apply()
         _smsConsentGranted.value = granted
+    }
+
+    fun getEnabledSmsSenders(): Set<String> =
+        _smsSenderRules.value.filter { it.enabled }.map { it.senderId }.toSet()
+
+    fun toggleSmsSender(senderId: String) {
+        val updated = _smsSenderRules.value.map { rule ->
+            if (rule.senderId.equals(senderId, ignoreCase = true)) {
+                rule.copy(enabled = !rule.enabled)
+            } else {
+                rule
+            }
+        }
+        saveSmsSenderRules(updated)
+    }
+
+    fun addSmsSender(senderId: String, label: String): Boolean {
+        val normalized = senderId.trim().uppercase()
+        if (normalized.length < 2) return false
+        val current = _smsSenderRules.value
+        if (current.any { it.senderId.equals(normalized, ignoreCase = true) }) return false
+        val cleanLabel = label.trim().ifBlank { "$normalized Alerts" }
+        saveSmsSenderRules(current + SmsSenderRule(senderId = normalized, label = cleanLabel, enabled = true, isDefault = false))
+        return true
+    }
+
+    fun removeSmsSender(senderId: String) {
+        val updated = _smsSenderRules.value.filterNot {
+            it.senderId.equals(senderId, ignoreCase = true) && !it.isDefault
+        }
+        saveSmsSenderRules(updated)
+    }
+
+    private fun saveSmsSenderRules(rules: List<SmsSenderRule>) {
+        prefs.edit().putString(KEY_SMS_SENDERS_JSON, Json.encodeToString(rules)).apply()
+        _smsSenderRules.value = rules
+    }
+
+    private fun readSmsSenderRules(): List<SmsSenderRule> {
+        val raw = prefs.getString(KEY_SMS_SENDERS_JSON, null)
+        if (!raw.isNullOrBlank()) {
+            val parsed = runCatching { Json.decodeFromString<List<SmsSenderRule>>(raw) }.getOrNull()
+            if (!parsed.isNullOrEmpty()) return parsed
+        }
+        return DEFAULT_SMS_SENDER_RULES
+    }
+
+    fun setWeeklyAutoBackupEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WEEKLY_AUTO_BACKUP, enabled).apply()
+        _weeklyAutoBackupEnabled.value = enabled
+    }
+
+    fun getLastBackupTimestamp(): Long = _lastBackupTimestamp.value
+
+    fun setLastBackupTimestamp(ts: Long) {
+        prefs.edit().putLong(KEY_LAST_BACKUP_TS, ts).apply()
+        _lastBackupTimestamp.value = ts
     }
 
     fun getLastBackgroundTimestamp(): Long = prefs.getLong(KEY_LAST_BG_TS, 0L)
@@ -204,6 +292,9 @@ class SecurityPreferences @Inject constructor(
         _isAppLockEnabled.value = false
         _isBiometricEnabled.value = false
         _smsConsentGranted.value = false
+        _smsSenderRules.value = DEFAULT_SMS_SENDER_RULES
+        _weeklyAutoBackupEnabled.value = true
+        _lastBackupTimestamp.value = 0L
         _autoLockMinutes.value = 1
         _hasSupabaseSession.value = false
         _activeUserId.value = LOCAL_DEFAULT_USER_ID
@@ -211,6 +302,14 @@ class SecurityPreferences @Inject constructor(
 
     companion object {
         const val LOCAL_DEFAULT_USER_ID = "00000000-0000-4000-8000-000000000001"
+        val DEFAULT_SMS_SENDER_RULES = listOf(
+            SmsSenderRule("HDFC", "HDFC Bank", enabled = true, isDefault = true),
+            SmsSenderRule("SBI", "State Bank of India", enabled = true, isDefault = true),
+            SmsSenderRule("ICICI", "ICICI Bank", enabled = true, isDefault = true),
+            SmsSenderRule("AXIS", "Axis Bank", enabled = true, isDefault = true),
+            SmsSenderRule("KOTAK", "Kotak Mahindra Bank", enabled = true, isDefault = true),
+            SmsSenderRule("UPI", "UPI Alerts", enabled = true, isDefault = true)
+        )
         private const val KEY_PIN_HASH = "pin_hash"
         private const val KEY_PIN_SALT = "pin_salt"
         private const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
@@ -218,6 +317,9 @@ class SecurityPreferences @Inject constructor(
         private const val KEY_AUTO_LOCK_MIN = "auto_lock_minutes"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_SMS_CONSENT = "sms_consent"
+        private const val KEY_SMS_SENDERS_JSON = "sms_senders_json"
+        private const val KEY_WEEKLY_AUTO_BACKUP = "weekly_auto_backup_enabled"
+        private const val KEY_LAST_BACKUP_TS = "last_backup_ts"
         private const val KEY_LAST_BG_TS = "last_bg_ts"
         private const val KEY_ACTIVE_USER_ID = "active_user_id"
         private const val KEY_USER_EMAIL = "user_email"

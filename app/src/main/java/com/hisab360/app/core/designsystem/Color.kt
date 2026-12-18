@@ -12,15 +12,15 @@ val PrimaryAccentLight = Color(0xFF059669)
 val AccentContainerLight = Color(0xFFD1FAE5)
 val OutlineLight = Color(0xFFE2E8F0)
 
-// Dark Theme Tokens
-val BackgroundDark = Color(0xFF0B1220)
-val SurfaceDark = Color(0xFF151F30)
-val SurfaceVariantDark = Color(0xFF1E293B)
-val TextPrimaryDark = Color(0xFFF8FAFC)
-val TextSecondaryDark = Color(0xFF94A3B8)
-val EmeraldAccent = Color(0xFF10B981)
+// Dark Theme Tokens (Dark-Emerald Palette matching BalanceCard)
+val BackgroundDark = Color(0xFF071310)
+val SurfaceDark = Color(0xFF0D201B)
+val SurfaceVariantDark = Color(0xFF142D26)
+val TextPrimaryDark = Color(0xFFF1F8F5)
+val TextSecondaryDark = Color(0xFFA7C4B8)
+val EmeraldAccent = Color(0xFF34D399)
 val AccentContainerDark = Color(0xFF064E3B)
-val OutlineDark = Color(0xFF263348)
+val OutlineDark = Color(0xFF1E4036)
 
 // Brand & Hero Surface Tokens
 val NavyPrimary = Color(0xFF0F172A)

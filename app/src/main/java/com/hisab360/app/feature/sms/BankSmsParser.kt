@@ -96,6 +96,29 @@ object BankSmsParser {
         RegexOption.IGNORE_CASE
     )
 
+    fun isSenderAllowed(sender: String, enabledSenderIds: Set<String>): Boolean {
+        if (enabledSenderIds.isEmpty()) return false
+        val upperSender = sender.uppercase(Locale.ENGLISH)
+        return enabledSenderIds.any { ruleId ->
+            val token = ruleId.trim().uppercase(Locale.ENGLISH)
+            if (token.isEmpty()) return@any false
+            if (token == "UPI") {
+                listOf("UPI", "GPAY", "PHONEPE", "PAYTM", "BHIM", "NPCI").any { upperSender.contains(it) }
+            } else {
+                upperSender.contains(token)
+            }
+        }
+    }
+
+    fun parseIfAllowed(
+        sender: String,
+        body: String,
+        enabledSenderIds: Set<String>
+    ): ParsedSmsTransaction? {
+        if (!isSenderAllowed(sender, enabledSenderIds)) return null
+        return parse(sender, body)
+    }
+
     fun parse(sender: String, body: String): ParsedSmsTransaction? {
         if (body.isBlank()) return null
         val lower = body.lowercase(Locale.ENGLISH)

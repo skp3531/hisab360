@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -46,6 +47,7 @@ import com.hisab360.app.core.database.TransactionType
 import com.hisab360.app.core.database.VerificationStatus
 import com.hisab360.app.core.database.entity.TransactionEntity
 import com.hisab360.app.core.designsystem.AppHeader
+import com.hisab360.app.core.designsystem.ConfirmationDialog
 import com.hisab360.app.core.designsystem.EmptyStateView
 import com.hisab360.app.core.designsystem.HisabCard
 import com.hisab360.app.core.designsystem.HisabTheme
@@ -62,6 +64,7 @@ fun ActivityScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var inspectedTxn by remember { mutableStateOf<TransactionEntity?>(null) }
     var editingTxn by remember { mutableStateOf<TransactionEntity?>(null) }
+    var showApproveAllConfirm by remember { mutableStateOf(false) }
     var reversalReason by remember { mutableStateOf("") }
 
     val today = remember { DateTimeUtils.todayIst() }
@@ -204,6 +207,45 @@ fun ActivityScreen(
                             viewModel.onTypeFilterChange(if (state.typeFilter == TransactionType.LOAN_PAYMENT) null else TransactionType.LOAN_PAYMENT)
                         }
                     )
+                }
+            }
+        }
+
+        if (state.pendingReviewCount > 0) {
+            item {
+                HisabCard(containerColor = HisabTheme.colors.warningBg) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Transaction Review",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (HisabTheme.colors.isDark) HisabTheme.colors.warning else androidx.compose.ui.graphics.Color(0xFF92400E)
+                            )
+                            Text(
+                                text = "${state.pendingReviewCount} pending verification",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (HisabTheme.colors.isDark) HisabTheme.colors.warning else androidx.compose.ui.graphics.Color(0xFF92400E)
+                            )
+                        }
+                        Button(
+                            onClick = { showApproveAllConfirm = true },
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Approve All", maxLines = 1)
+                        }
+                    }
                 }
             }
         }
@@ -365,6 +407,19 @@ fun ActivityScreen(
             dismissButton = {
                 TextButton(onClick = { editingTxn = null }) { Text("Cancel") }
             }
+        )
+    }
+
+    if (showApproveAllConfirm) {
+        ConfirmationDialog(
+            title = "Approve All Pending Entries?",
+            message = "Mark all ${state.pendingReviewCount} pending transaction(s) as verified?",
+            confirmLabel = "Approve All",
+            onConfirm = {
+                viewModel.approveAllPendingTransactions()
+                showApproveAllConfirm = false
+            },
+            onDismiss = { showApproveAllConfirm = false }
         )
     }
 }

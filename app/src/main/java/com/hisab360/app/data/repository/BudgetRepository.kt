@@ -38,6 +38,12 @@ data class MonthlyBudgetOverview(
     val categoryProgress: List<CategoryBudgetProgress>
 )
 
+data class SuggestedBudget(
+    val sourceMonth: YearMonth,
+    val overallLimitPaise: Long,
+    val categoryLimits: Map<String, Long>
+)
+
 @Singleton
 class BudgetRepository @Inject constructor(
     private val db: HisabDatabase,
@@ -97,6 +103,52 @@ class BudgetRepository @Inject constructor(
             )
         }
         }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeSuggestedBudgetFromPreviousMonth(targetMonth: YearMonth): Flow<SuggestedBudget?> {
+        val prevMonth = targetMonth.minusMonths(1)
+        val (startMillis, endMillis) = DateTimeUtils.monthBounds(prevMonth)
+        return ledgerRepository.observeActiveUserId().flatMapLatest { userId ->
+            transactionDao.observeInRange(userId, startMillis, endMillis).let { flow ->
+                kotlinx.coroutines.flow.flow {
+                    flow.collect { txns ->
+                        emit(buildSuggestedBudget(prevMonth, txns))
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun suggestBudgetFromPreviousMonth(targetMonth: YearMonth): SuggestedBudget? {
+        val prevMonth = targetMonth.minusMonths(1)
+        val (startMillis, endMillis) = DateTimeUtils.monthBounds(prevMonth)
+        val userId = ledgerRepository.activeUserId()
+        val txns = transactionDao.getAllOnce(userId).filter { it.effectiveAt in startMillis..endMillis }
+        return buildSuggestedBudget(prevMonth, txns)
+    }
+
+    private fun buildSuggestedBudget(
+        prevMonth: YearMonth,
+        txns: List<com.hisab360.app.core.database.entity.TransactionEntity>
+    ): SuggestedBudget? {
+        val expenses = txns.filter {
+            (it.type == TransactionType.EXPENSE || it.type == TransactionType.CREDIT_CARD_PURCHASE) &&
+                it.verificationStatus != VerificationStatus.REVERSED &&
+                it.reversedTransactionId == null &&
+                it.deletedAt == null
+        }
+        val total = expenses.sumOf { it.amountPaise }
+        if (total <= 0L) return null
+        val byCat = expenses
+            .groupBy { it.categoryName.ifBlank { "Other" } }
+            .mapValues { (_, list) -> list.sumOf { it.amountPaise } }
+            .filterValues { it > 0L }
+        return SuggestedBudget(
+            sourceMonth = prevMonth,
+            overallLimitPaise = total,
+            categoryLimits = byCat
+        )
     }
 
     suspend fun saveMonthlyBudget(

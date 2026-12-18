@@ -51,8 +51,10 @@ import com.hisab360.app.feature.accounts.AccountsScreen
 import com.hisab360.app.feature.budgets.BudgetsScreen
 import com.hisab360.app.feature.importstatement.StatementImportScreen
 import com.hisab360.app.feature.loans.EmisScreen
+import com.hisab360.app.feature.recurring.RecurringScreen
 import com.hisab360.app.feature.reports.InsightsScreen
 import com.hisab360.app.feature.reports.ReportsScreen
+import com.hisab360.app.feature.settings.AccountSettingsScreen
 import com.hisab360.app.feature.settings.CloudSyncScreen
 import com.hisab360.app.feature.settings.MoreScreen
 import com.hisab360.app.feature.settings.SecuritySettingsScreen
@@ -80,7 +82,7 @@ fun HisabMainScaffold(
     }
 
     val isMainTab = HisabTab.entries.any { it.route == currentRoute }
-    val showQuickFab = currentRoute == HisabTab.Home.route || currentRoute == HisabTab.Activity.route
+    val showQuickFab = currentRoute == HisabTab.Activity.route
 
     Scaffold(
         containerColor = HisabTheme.colors.background,
@@ -227,11 +229,13 @@ fun HisabMainScaffold(
             composable(HisabTab.More.route) {
                 MoreScreen(
                     onOpenBudgets = { navController.navigate(HisabRoute.Budgets.route) },
+                    onOpenRecurring = { navController.navigate(HisabRoute.Recurring.route) },
                     onOpenLoans = { navController.navigate(HisabRoute.Emis.route) },
                     onOpenAccounts = { navController.navigate(HisabTab.Accounts.route) },
                     onOpenReports = { navController.navigate(HisabRoute.Reports.route) },
                     onOpenImport = { navController.navigate(HisabRoute.ImportStatement.route) },
                     onOpenCloudSync = { navController.navigate(HisabRoute.CloudSync.route) },
+                    onOpenAccountSettings = { navController.navigate(HisabRoute.AccountSettings.route) },
                     onOpenSecurity = { navController.navigate(HisabRoute.SecuritySettings.route) },
                     onOpenSmsSettings = { navController.navigate(HisabRoute.SmsSettings.route) },
                     onOpenActivity = { navController.navigate(HisabTab.Activity.route) }
@@ -243,6 +247,9 @@ fun HisabMainScaffold(
             composable(HisabRoute.Budgets.route) {
                 BudgetsScreen(onBack = { navController.popBackStack() })
             }
+            composable(HisabRoute.Recurring.route) {
+                RecurringScreen(onBack = { navController.popBackStack() })
+            }
             composable(HisabRoute.Reports.route) {
                 ReportsScreen(onBack = { navController.popBackStack() })
             }
@@ -251,6 +258,12 @@ fun HisabMainScaffold(
             }
             composable(HisabRoute.CloudSync.route) {
                 CloudSyncScreen(onBack = { navController.popBackStack() })
+            }
+            composable(HisabRoute.AccountSettings.route) {
+                AccountSettingsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenCloudSync = { navController.navigate(HisabRoute.CloudSync.route) }
+                )
             }
             composable(HisabRoute.SecuritySettings.route) {
                 SecuritySettingsScreen(onBack = { navController.popBackStack() })
@@ -274,7 +287,7 @@ fun HisabMainScaffold(
                 dashboardViewModel.clearMessages()
                 activeEntryType = null
             },
-            onSubmit = { type, amount, srcAcc, destAcc, cardId, loanId, cat, merch, desc, method, upiId, ref, dateMs ->
+            onSubmit = { type, amount, srcAcc, destAcc, cardId, loanId, cat, merch, desc, method, upiId, ref, dateMs, repeatMonthly, repeatDay ->
                 dashboardViewModel.submitQuickTransaction(
                     type = type,
                     rawAmount = amount,
@@ -289,6 +302,8 @@ fun HisabMainScaffold(
                     upiAppId = upiId,
                     referenceNumber = ref,
                     effectiveDateMillis = dateMs,
+                    repeatMonthly = repeatMonthly,
+                    repeatDayOfMonth = repeatDay,
                     onSuccess = { activeEntryType = null }
                 )
             }

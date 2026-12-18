@@ -48,6 +48,12 @@ interface RecurringDao {
 
     @Query("SELECT * FROM recurring_transactions WHERE userId = :userId AND isActive = 1 AND deletedAt IS NULL AND nextDueDateEpochMillis <= :upToMillis")
     suspend fun getDueRecurring(userId: String, upToMillis: Long): List<RecurringTransactionEntity>
+
+    @Query("SELECT * FROM recurring_transactions WHERE userId = :userId AND deletedAt IS NULL ORDER BY nextDueDateEpochMillis ASC")
+    suspend fun getAllOnce(userId: String): List<RecurringTransactionEntity>
+
+    @Query("SELECT * FROM recurring_transactions WHERE id = :id AND deletedAt IS NULL LIMIT 1")
+    suspend fun getById(id: String): RecurringTransactionEntity?
 }
 
 @Dao

@@ -5,18 +5,25 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import com.hisab360.app.core.database.HisabDatabase
 import com.hisab360.app.core.database.entity.SyncOperationEntity
 import com.hisab360.app.core.network.SupabaseClient
 import com.hisab360.app.core.security.AppThemeMode
 import com.hisab360.app.core.security.SecurityPreferences
+import com.hisab360.app.core.security.SmsSenderRule
+import com.hisab360.app.core.sync.BackupManager
 import com.hisab360.app.core.sync.SyncEngine
 import com.hisab360.app.core.sync.SyncRunStatus
+import com.hisab360.app.core.sync.WeeklyBackupWorker
 import com.hisab360.app.core.utilities.AppResult
 import com.hisab360.app.core.utilities.MoneyFormatter
 import com.hisab360.app.data.repository.LedgerRepository
 import com.hisab360.app.feature.sms.SmsInboxScanner
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,23 +32,23 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import java.io.File
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 data class SettingsUiState(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val appLockEnabled: Boolean = false,
+    val hasPinConfigured: Boolean = false,
     val biometricEnabled: Boolean = false,
     val smsConsentGranted: Boolean = false,
+    val smsSenderRules: List<SmsSenderRule> = SecurityPreferences.DEFAULT_SMS_SENDER_RULES,
     val hasSmsPermission: Boolean = false,
     val isSupabaseConfigured: Boolean = false,
     val isSignedIn: Boolean = false,
     val userEmail: String = "",
     val lastSyncTimestamp: Long = 0L,
+    val weeklyAutoBackupEnabled: Boolean = true,
+    val lastBackupTimestamp: Long = 0L,
     val pendingSyncCount: Int = 0,
     val conflicts: List<SyncOperationEntity> = emptyList(),
     val syncStatus: SyncRunStatus = SyncRunStatus.Idle,
@@ -51,12 +58,24 @@ data class SettingsUiState(
     val statusMessage: String? = null
 )
 
+private data class PrefsUiSlice(
+    val themeMode: AppThemeMode,
+    val appLockEnabled: Boolean,
+    val biometricEnabled: Boolean,
+    val smsConsentGranted: Boolean,
+    val smsSenderRules: List<SmsSenderRule>,
+    val weeklyAutoBackupEnabled: Boolean,
+    val lastBackupTimestamp: Long
+)
+
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val db: HisabDatabase,
     private val prefs: SecurityPreferences,
     private val supabase: SupabaseClient,
     private val syncEngine: SyncEngine,
+    private val backupManager: BackupManager,
     private val ledgerRepository: LedgerRepository,
     private val smsInboxScanner: SmsInboxScanner
 ) : ViewModel() {
@@ -66,11 +85,29 @@ class SettingsViewModel @Inject constructor(
     private val isDemoLoaded = MutableStateFlow(prefs.isDemoDataLoaded())
     private val isSignedIn = MutableStateFlow(supabase.hasActiveSession())
 
-    val uiState: StateFlow<SettingsUiState> = combine(
+    private val prefsSliceFlow = combine(
         prefs.themeMode,
         prefs.isAppLockEnabled,
         prefs.isBiometricEnabled,
         prefs.smsConsentGranted,
+        prefs.smsSenderRules,
+        prefs.weeklyAutoBackupEnabled,
+        prefs.lastBackupTimestamp
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        PrefsUiSlice(
+            themeMode = values[0] as AppThemeMode,
+            appLockEnabled = values[1] as Boolean,
+            biometricEnabled = values[2] as Boolean,
+            smsConsentGranted = values[3] as Boolean,
+            smsSenderRules = values[4] as List<SmsSenderRule>,
+            weeklyAutoBackupEnabled = values[5] as Boolean,
+            lastBackupTimestamp = values[6] as Long
+        )
+    }
+
+    val uiState: StateFlow<SettingsUiState> = combine(
+        prefsSliceFlow,
         syncEngine.observePendingCount(),
         syncEngine.observeConflicts(),
         syncEngine.status,
@@ -80,25 +117,32 @@ class SettingsViewModel @Inject constructor(
         statusMessage,
         ledgerRepository.observeAccounts()
     ) { values ->
+        val p = values[0] as PrefsUiSlice
         @Suppress("UNCHECKED_CAST")
-        val accounts = values[11] as List<com.hisab360.app.core.database.entity.AccountEntity>
+        val accounts = values[8] as List<com.hisab360.app.core.database.entity.AccountEntity>
+        @Suppress("UNCHECKED_CAST")
+        val conflicts = values[2] as List<SyncOperationEntity>
         SettingsUiState(
-            themeMode = values[0] as AppThemeMode,
-            appLockEnabled = values[1] as Boolean,
-            biometricEnabled = values[2] as Boolean,
-            smsConsentGranted = values[3] as Boolean,
+            themeMode = p.themeMode,
+            appLockEnabled = p.appLockEnabled,
+            hasPinConfigured = prefs.hasPinConfigured(),
+            biometricEnabled = p.biometricEnabled,
+            smsConsentGranted = p.smsConsentGranted,
+            smsSenderRules = p.smsSenderRules,
             hasSmsPermission = smsInboxScanner.hasSmsPermission(),
             isSupabaseConfigured = supabase.isConfigured(),
-            isSignedIn = (values[9] as Boolean) || supabase.hasActiveSession(),
+            isSignedIn = (values[6] as Boolean) || supabase.hasActiveSession(),
             userEmail = prefs.getUserEmail(),
             lastSyncTimestamp = prefs.getLastSyncTimestamp(),
-            pendingSyncCount = values[4] as Int,
-            conflicts = values[5] as List<SyncOperationEntity>,
-            syncStatus = values[6] as SyncRunStatus,
-            isDemoLoaded = values[7] as Boolean,
-            trialBalanceText = values[8] as String,
+            weeklyAutoBackupEnabled = p.weeklyAutoBackupEnabled,
+            lastBackupTimestamp = p.lastBackupTimestamp,
+            pendingSyncCount = values[1] as Int,
+            conflicts = conflicts,
+            syncStatus = values[3] as SyncRunStatus,
+            isDemoLoaded = values[4] as Boolean,
+            trialBalanceText = values[5] as String,
             accountNames = accounts.associate { it.id to it.name },
-            statusMessage = values[10] as String?
+            statusMessage = values[7] as String?
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
 
@@ -121,9 +165,70 @@ class SettingsViewModel @Inject constructor(
         prefs.setBiometricEnabled(enabled)
     }
 
+    fun setAppLockEnabled(enabled: Boolean) {
+        if (prefs.setAppLockEnabled(enabled)) {
+            statusMessage.value = if (enabled) "App Lock enabled." else "App Lock turned off."
+        } else {
+            statusMessage.value = "Set a 4–6 digit PIN to enable App Lock."
+        }
+    }
+
     fun setSmsConsent(granted: Boolean) {
         prefs.setSmsConsentGranted(granted)
         statusMessage.value = if (granted) "SMS detection consent recorded." else "SMS detection disabled."
+    }
+
+    fun toggleSmsSender(senderId: String) {
+        prefs.toggleSmsSender(senderId)
+    }
+
+    fun addSmsSender(senderId: String, label: String) {
+        if (prefs.addSmsSender(senderId, label)) {
+            statusMessage.value = "Added SMS sender '${senderId.trim().uppercase()}'"
+        } else {
+            statusMessage.value = "Enter a unique sender ID (at least 2 characters)."
+        }
+    }
+
+    fun removeSmsSender(senderId: String) {
+        prefs.removeSmsSender(senderId)
+    }
+
+    fun setWeeklyAutoBackupEnabled(enabled: Boolean) {
+        prefs.setWeeklyAutoBackupEnabled(enabled)
+        runCatching {
+            val wm = WorkManager.getInstance(appContext)
+            if (enabled) {
+                val req = PeriodicWorkRequestBuilder<WeeklyBackupWorker>(7, TimeUnit.DAYS).build()
+                wm.enqueueUniquePeriodicWork(
+                    WeeklyBackupWorker.WORK_NAME,
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    req
+                )
+            } else {
+                wm.cancelUniqueWork(WeeklyBackupWorker.WORK_NAME)
+            }
+        }
+        statusMessage.value = if (enabled) {
+            "Weekly Auto-Backup enabled (runs every 7 days)."
+        } else {
+            "Weekly Auto-Backup paused."
+        }
+    }
+
+    fun runLocalBackupNow() {
+        viewModelScope.launch {
+            runCatching {
+                backupManager.writeLocalAutoBackup()
+                if (supabase.isConfigured() && supabase.hasActiveSession()) {
+                    syncEngine.syncNow()
+                }
+            }.onSuccess {
+                statusMessage.value = "Local JSON backup saved."
+            }.onFailure { err ->
+                statusMessage.value = "Backup failed: ${err.message}"
+            }
+        }
     }
 
     fun scanRecentSmsNow() {
@@ -245,69 +350,7 @@ class SettingsViewModel @Inject constructor(
     fun exportAllBackupJson(context: Context) {
         viewModelScope.launch {
             runCatching {
-                val file = withContext(Dispatchers.IO) {
-                    val userId = ledgerRepository.activeUserId()
-                    val txns = db.transactionDao().getAllOnce(userId)
-                    val accs = db.accountDao().getAllOnce(userId)
-                    val loans = db.loanDao().getLoansOnce(userId)
-                    val cards = db.creditCardDao().getCardsOnce(userId)
-                    val json = buildJsonObject {
-                        put("exportedAt", System.currentTimeMillis())
-                        put("currency", "INR")
-                        put("accounts", buildJsonArray {
-                            accs.forEach { a ->
-                                addJsonObject {
-                                    put("id", a.id)
-                                    put("name", a.name)
-                                    put("bankName", a.bankName)
-                                    put("type", a.type.name)
-                                    put("maskedNumber", a.maskedNumber)
-                                    put("currentBalancePaise", a.currentBalancePaise)
-                                }
-                            }
-                        })
-                        put("creditCards", buildJsonArray {
-                            cards.forEach { c ->
-                                addJsonObject {
-                                    put("id", c.id)
-                                    put("nickname", c.nickname)
-                                    put("bankName", c.bankName)
-                                    put("maskedNumber", c.maskedNumber)
-                                    put("creditLimitPaise", c.creditLimitPaise)
-                                    put("outstandingPaise", c.outstandingPaise)
-                                }
-                            }
-                        })
-                        put("loans", buildJsonArray {
-                            loans.forEach { l ->
-                                addJsonObject {
-                                    put("id", l.id)
-                                    put("name", l.name)
-                                    put("lenderName", l.lenderName)
-                                    put("outstandingPrincipalPaise", l.outstandingPrincipalPaise)
-                                    put("emiAmountPaise", l.emiAmountPaise)
-                                }
-                            }
-                        })
-                        put("transactions", buildJsonArray {
-                            txns.forEach { t ->
-                                addJsonObject {
-                                    put("id", t.id)
-                                    put("type", t.type.name)
-                                    put("amountPaise", t.amountPaise)
-                                    put("category", t.categoryName)
-                                    put("merchant", t.merchant)
-                                    put("effectiveAt", t.effectiveAt)
-                                    put("status", t.verificationStatus.name)
-                                }
-                            }
-                        })
-                    }.toString()
-                    val outDir = File(context.cacheDir, "exports").apply { mkdirs() }
-                    val outFile = File(outDir, "hisab360_backup_${System.currentTimeMillis()}.json")
-                    outFile.writeText(json)
-                    outFile
-                }
+                val file = backupManager.writeExportBackup()
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "application/json"
