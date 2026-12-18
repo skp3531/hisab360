@@ -33,6 +33,13 @@ data class GmailCardRule(
     val lastImportedMonth: String = ""
 )
 
+@Serializable
+data class CardVisualStyle(
+    val cardId: String,
+    val themeId: String = "AUTO",
+    val network: String = "AUTO"
+)
+
 @Singleton
 class SecurityPreferences @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -63,6 +70,9 @@ class SecurityPreferences @Inject constructor(
 
     private val _gmailCardRules = MutableStateFlow(readGmailCardRules())
     val gmailCardRules: StateFlow<List<GmailCardRule>> = _gmailCardRules.asStateFlow()
+
+    private val _cardVisualStyles = MutableStateFlow(readCardVisualStyles())
+    val cardVisualStyles: StateFlow<List<CardVisualStyle>> = _cardVisualStyles.asStateFlow()
 
     private val _weeklyAutoBackupEnabled = MutableStateFlow(prefs.getBoolean(KEY_WEEKLY_AUTO_BACKUP, true))
     val weeklyAutoBackupEnabled: StateFlow<Boolean> = _weeklyAutoBackupEnabled.asStateFlow()
@@ -267,6 +277,18 @@ class SecurityPreferences @Inject constructor(
         return runCatching { Json.decodeFromString<List<GmailCardRule>>(raw) }.getOrDefault(emptyList())
     }
 
+    fun setCardVisualStyle(cardId: String, themeId: String, network: String) {
+        val updated = _cardVisualStyles.value.filterNot { it.cardId == cardId } +
+            CardVisualStyle(cardId = cardId, themeId = themeId, network = network)
+        prefs.edit().putString(KEY_CARD_VISUAL_STYLES_JSON, Json.encodeToString(updated)).apply()
+        _cardVisualStyles.value = updated
+    }
+
+    private fun readCardVisualStyles(): List<CardVisualStyle> {
+        val raw = prefs.getString(KEY_CARD_VISUAL_STYLES_JSON, null) ?: return emptyList()
+        return runCatching { Json.decodeFromString<List<CardVisualStyle>>(raw) }.getOrDefault(emptyList())
+    }
+
     fun getEnabledSmsSenders(): Set<String> =
         _smsSenderRules.value.filter { it.enabled }.map { it.senderId }.toSet()
 
@@ -421,6 +443,7 @@ class SecurityPreferences @Inject constructor(
         _smsSenderRules.value = DEFAULT_SMS_SENDER_RULES
         _gmailAutoImportEnabled.value = false
         _gmailCardRules.value = emptyList()
+        _cardVisualStyles.value = emptyList()
         _weeklyAutoBackupEnabled.value = true
         _lastBackupTimestamp.value = 0L
         _autoLockMinutes.value = 1
@@ -454,6 +477,7 @@ class SecurityPreferences @Inject constructor(
         private const val KEY_LAST_GMAIL_SYNC_TS = "last_gmail_sync_ts"
         private const val KEY_PROCESSED_GMAIL_IDS = "processed_gmail_ids"
         private const val KEY_GMAIL_CARD_RULES_JSON = "gmail_card_rules_json"
+        private const val KEY_CARD_VISUAL_STYLES_JSON = "card_visual_styles_json"
         private const val KEY_WEEKLY_AUTO_BACKUP = "weekly_auto_backup_enabled"
         private const val KEY_LAST_BACKUP_TS = "last_backup_ts"
         private const val KEY_LAST_BG_TS = "last_bg_ts"

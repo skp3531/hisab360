@@ -85,6 +85,7 @@ fun DashboardScreen(
     onOpenActivity: () -> Unit,
     onOpenEmis: () -> Unit,
     onOpenAccounts: () -> Unit,
+    onOpenCreditCards: () -> Unit = onOpenAccounts,
     onQuickAddExpense: () -> Unit,
     onQuickAction: (TransactionType) -> Unit = { onQuickAddExpense() },
     onOpenScan: () -> Unit = onOpenActivity,
@@ -289,7 +290,7 @@ fun DashboardScreen(
                 SectionHeader(
                     title = "Upcoming Bills & EMIs",
                     actionLabel = if (state.unpaidStatements.isNotEmpty()) "Cards" else "EMIs",
-                    onActionClick = if (state.unpaidStatements.isNotEmpty()) onOpenAccounts else onOpenEmis
+                    onActionClick = if (state.unpaidStatements.isNotEmpty()) onOpenCreditCards else onOpenEmis
                 )
             }
             item {
@@ -304,7 +305,7 @@ fun DashboardScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(onClick = onOpenAccounts),
+                                    .clickable(onClick = onOpenCreditCards),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {

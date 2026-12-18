@@ -66,10 +66,15 @@ import com.hisab360.app.core.designsystem.SectionHeader
 import com.hisab360.app.core.designsystem.SummaryCard
 import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.core.utilities.MoneyFormatter
+import com.hisab360.app.feature.creditcards.PhysicalCreditCardMockup
+import com.hisab360.app.feature.creditcards.computeCardDueBadge
+import com.hisab360.app.feature.creditcards.resolveCardNetwork
+import com.hisab360.app.feature.creditcards.resolveCardTheme
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AccountsScreen(
+    onOpenCreditCards: (String?) -> Unit = {},
     viewModel: AccountsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -313,8 +318,8 @@ fun AccountsScreen(
         item {
             SectionHeader(
                 title = "Credit Cards",
-                actionLabel = "+ Add Card",
-                onActionClick = { showAddCard = true }
+                actionLabel = if (state.cards.isEmpty()) "+ Add Card" else "Open Cards Hub →",
+                onActionClick = { if (state.cards.isEmpty()) showAddCard = true else onOpenCreditCards(null) }
             )
         }
 
@@ -331,58 +336,38 @@ fun AccountsScreen(
                 }
             }
         } else {
+            val stylesByCard = state.cardVisualStyles.associateBy { it.cardId }
             items(state.cards, key = { it.id }) { card ->
                 val available = (card.creditLimitPaise - card.outstandingPaise).coerceAtLeast(0L)
                 val utilFraction = if (card.creditLimitPaise > 0L) {
                     (card.outstandingPaise.toFloat() / card.creditLimitPaise.toFloat()).coerceIn(0f, 1f)
                 } else 0f
                 val utilPct = (utilFraction * 100).toInt()
-                val utilColor = if (utilPct > 70) HisabTheme.colors.expense else HisabTheme.colors.accent
+                val style = stylesByCard[card.id]
+                val dueBadge = computeCardDueBadge(card, state.unpaidStatements)
 
-                HisabCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PhysicalCreditCardMockup(
+                        card = card,
+                        theme = resolveCardTheme(card, style),
+                        network = resolveCardNetwork(card, style),
+                        dueBadge = dueBadge,
+                        showPayButton = true,
+                        payButtonLabel = if (dueBadge.amountPaise > 0L) "Pay / Details" else "Details",
+                        showEdgeProgress = true,
+                        onCardClick = { onOpenCreditCards(card.id) },
+                        onPayClick = { onOpenCreditCards(card.id) }
+                    )
+                    HisabCard {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(card.nickname, style = MaterialTheme.typography.titleMedium, color = HisabTheme.colors.textPrimary)
-                                Text(
-                                    "${card.bankName} ${card.maskedNumber} • Due day ${card.dueDayOfMonth}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = HisabTheme.colors.textSecondary
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    MoneyFormatter.formatInr(card.outstandingPaise),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (card.outstandingPaise > 0L) HisabTheme.colors.expense else HisabTheme.colors.income
-                                )
-                                Text(
-                                    "Avail ${MoneyFormatter.formatInr(available, showPaise = false)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = HisabTheme.colors.textSecondary
-                                )
-                            }
-                        }
-                        LinearProgressIndicator(
-                            progress = { utilFraction },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(6.dp)),
-                            color = utilColor,
-                            trackColor = HisabTheme.colors.surfaceMuted
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "Limit ${MoneyFormatter.formatInr(card.creditLimitPaise, showPaise = false)} ($utilPct% used)",
+                                "Avail ${MoneyFormatter.formatInr(available, showPaise = false)} / ${MoneyFormatter.formatInr(card.creditLimitPaise, showPaise = false)} ($utilPct% used)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = HisabTheme.colors.textSecondary,
                                 modifier = Modifier.weight(1f)
@@ -400,6 +385,15 @@ fun AccountsScreen(
                             }
                         }
                     }
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TextButton(onClick = { showAddCard = true }) { Text("+ Add another card") }
+                    TextButton(onClick = { onOpenCreditCards(null) }) { Text("Manage Cards & Spends →") }
                 }
             }
         }

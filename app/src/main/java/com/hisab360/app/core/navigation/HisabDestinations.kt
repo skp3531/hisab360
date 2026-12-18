@@ -14,6 +14,10 @@ sealed class HisabTab(val route: String, val label: String) {
 
 sealed class HisabRoute(val route: String) {
     data object Emis : HisabRoute("emis")
+    data object CreditCards : HisabRoute("credit_cards?cardId={cardId}") {
+        fun createRoute(cardId: String? = null): String =
+            if (cardId.isNullOrBlank()) "credit_cards" else "credit_cards?cardId=$cardId"
+    }
     data object Budgets : HisabRoute("budgets")
     data object Recurring : HisabRoute("recurring")
     data object Reports : HisabRoute("reports")

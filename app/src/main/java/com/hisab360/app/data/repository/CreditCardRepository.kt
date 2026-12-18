@@ -41,6 +41,9 @@ class CreditCardRepository @Inject constructor(
         ledgerRepository.observeActiveUserId().flatMapLatest { cardDao.observeCards(it) }
     fun observeStatements(cardId: String): Flow<List<CardStatementEntity>> = cardDao.observeStatements(cardId)
     @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeAllStatements(): Flow<List<CardStatementEntity>> =
+        ledgerRepository.observeActiveUserId().flatMapLatest { cardDao.observeAllStatements(it) }
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeUnpaidStatements(): Flow<List<CardStatementEntity>> =
         ledgerRepository.observeActiveUserId().flatMapLatest { cardDao.observeUnpaidStatements(it) }
     fun observeCardTransactions(cardId: String): Flow<List<CardTransactionEntity>> =
@@ -77,6 +80,32 @@ class CreditCardRepository @Inject constructor(
         )
         cardDao.upsertCard(card)
         return card
+    }
+
+    suspend fun updateCardDetails(
+        cardId: String,
+        bankName: String,
+        nickname: String,
+        maskedNumber: String,
+        creditLimitPaise: Long,
+        billingCycleDay: Int,
+        dueDayOfMonth: Int
+    ) {
+        val existing = cardDao.getCardById(cardId) ?: error("Credit card not found")
+        val now = DateTimeUtils.nowEpochMillis()
+        cardDao.upsertCard(
+            existing.copy(
+                bankName = bankName.trim().ifBlank { existing.bankName },
+                nickname = nickname.trim().ifBlank { existing.nickname },
+                maskedNumber = if (maskedNumber.isBlank()) existing.maskedNumber else DateTimeUtils.maskAccountNumber(maskedNumber),
+                creditLimitPaise = creditLimitPaise.coerceAtLeast(100L),
+                billingCycleDay = billingCycleDay.coerceIn(1, 28),
+                dueDayOfMonth = dueDayOfMonth.coerceIn(1, 31),
+                updatedAt = now,
+                version = existing.version + 1,
+                syncState = SyncState.PENDING
+            )
+        )
     }
 
     suspend fun recordCardPurchase(

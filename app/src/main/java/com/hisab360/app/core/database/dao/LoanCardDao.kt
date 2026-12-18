@@ -124,6 +124,9 @@ interface CreditCardDao {
     @Query("SELECT * FROM card_statements WHERE creditCardId = :cardId AND deletedAt IS NULL ORDER BY dueDateEpochMillis DESC")
     fun observeStatements(cardId: String): Flow<List<CardStatementEntity>>
 
+    @Query("SELECT * FROM card_statements WHERE userId = :userId AND deletedAt IS NULL ORDER BY dueDateEpochMillis DESC")
+    fun observeAllStatements(userId: String): Flow<List<CardStatementEntity>>
+
     @Query("SELECT * FROM card_statements WHERE userId = :userId AND deletedAt IS NULL AND paidAmountPaise < totalDuePaise AND creditCardId IN (SELECT id FROM credit_cards WHERE userId = :userId AND deletedAt IS NULL) ORDER BY dueDateEpochMillis ASC")
     fun observeUnpaidStatements(userId: String): Flow<List<CardStatementEntity>>
 

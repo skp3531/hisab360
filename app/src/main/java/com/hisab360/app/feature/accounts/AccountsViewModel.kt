@@ -8,8 +8,11 @@ import com.hisab360.app.core.database.UpiProviderType
 import com.hisab360.app.core.database.entity.AccountEntity
 import com.hisab360.app.core.database.entity.AccountPaymentAppEntity
 import com.hisab360.app.core.database.entity.CardEmiPlanEntity
+import com.hisab360.app.core.database.entity.CardStatementEntity
 import com.hisab360.app.core.database.entity.CreditCardEntity
 import com.hisab360.app.core.database.entity.PaymentAppEntity
+import com.hisab360.app.core.security.CardVisualStyle
+import com.hisab360.app.core.security.SecurityPreferences
 import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.core.utilities.MoneyFormatter
 import com.hisab360.app.data.repository.CreditCardRepository
@@ -28,6 +31,8 @@ data class AccountsUiState(
     val upiApps: List<PaymentAppEntity> = emptyList(),
     val upiLinks: List<AccountPaymentAppEntity> = emptyList(),
     val cards: List<CreditCardEntity> = emptyList(),
+    val unpaidStatements: List<CardStatementEntity> = emptyList(),
+    val cardVisualStyles: List<CardVisualStyle> = emptyList(),
     val cardEmiPlans: List<CardEmiPlanEntity> = emptyList(),
     val message: String? = null
 )
@@ -35,7 +40,8 @@ data class AccountsUiState(
 @HiltViewModel
 class AccountsViewModel @Inject constructor(
     private val ledgerRepository: LedgerRepository,
-    private val cardRepository: CreditCardRepository
+    private val cardRepository: CreditCardRepository,
+    private val prefs: SecurityPreferences
 ) : ViewModel() {
 
     private val message = MutableStateFlow<String?>(null)
@@ -45,6 +51,8 @@ class AccountsViewModel @Inject constructor(
         ledgerRepository.observePaymentApps(),
         ledgerRepository.observePaymentAppLinks(),
         cardRepository.observeCards(),
+        cardRepository.observeUnpaidStatements(),
+        prefs.cardVisualStyles,
         cardRepository.observeCardEmiPlans(),
         message
     ) { values ->
@@ -54,8 +62,10 @@ class AccountsViewModel @Inject constructor(
             upiApps = values[1] as List<PaymentAppEntity>,
             upiLinks = values[2] as List<AccountPaymentAppEntity>,
             cards = values[3] as List<CreditCardEntity>,
-            cardEmiPlans = values[4] as List<CardEmiPlanEntity>,
-            message = values[5] as String?
+            unpaidStatements = values[4] as List<CardStatementEntity>,
+            cardVisualStyles = values[5] as List<CardVisualStyle>,
+            cardEmiPlans = values[6] as List<CardEmiPlanEntity>,
+            message = values[7] as String?
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AccountsUiState())
 

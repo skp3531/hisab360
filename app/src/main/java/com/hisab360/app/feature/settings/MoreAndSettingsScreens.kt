@@ -101,6 +101,7 @@ fun MoreScreen(
     onOpenSecurity: () -> Unit,
     onOpenSmsSettings: () -> Unit,
     onOpenGmailSync: () -> Unit = {},
+    onOpenCreditCards: () -> Unit = onOpenAccounts,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -157,7 +158,7 @@ fun MoreScreen(
                     RowDivider()
                     MoreRow("Loans & EMIs", "Schedules, EMIs & prepayments", Icons.Outlined.EventRepeat, onOpenLoans)
                     RowDivider()
-                    MoreRow("Credit Cards", "Statements, utilization & EMIs", Icons.Outlined.CreditCard, onOpenAccounts)
+                    MoreRow("Credit Cards", "Cards deck, bill dues, spends & EMIs", Icons.Outlined.CreditCard, onOpenCreditCards)
                     RowDivider()
                     MoreRow("Reports & Exports", "Full analytics, PDF, CSV & XLSX", Icons.Outlined.BarChart, onOpenReports)
                     RowDivider()

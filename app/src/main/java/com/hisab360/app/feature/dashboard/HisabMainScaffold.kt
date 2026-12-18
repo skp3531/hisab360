@@ -39,10 +39,12 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.hisab360.app.core.database.TransactionType
 import com.hisab360.app.core.database.entity.TransactionEntity
 import com.hisab360.app.core.designsystem.HisabTheme
@@ -50,6 +52,7 @@ import com.hisab360.app.core.navigation.HisabRoute
 import com.hisab360.app.core.navigation.HisabTab
 import com.hisab360.app.feature.accounts.AccountsScreen
 import com.hisab360.app.feature.budgets.BudgetsScreen
+import com.hisab360.app.feature.creditcards.CreditCardsScreen
 import com.hisab360.app.feature.gmail.GmailSyncScreen
 import com.hisab360.app.feature.importstatement.StatementImportScreen
 import com.hisab360.app.feature.loans.EmisScreen
@@ -220,6 +223,7 @@ fun HisabMainScaffold(
                     onOpenActivity = { navController.navigate(HisabTab.Activity.route) },
                     onOpenEmis = { navController.navigate(HisabRoute.Emis.route) },
                     onOpenAccounts = { navController.navigate(HisabTab.Accounts.route) },
+                    onOpenCreditCards = { navController.navigate(HisabRoute.CreditCards.createRoute()) },
                     onQuickAddExpense = { activeEntryType = TransactionType.EXPENSE },
                     onQuickAction = { type ->
                         dashboardViewModel.clearMessages()
@@ -239,7 +243,11 @@ fun HisabMainScaffold(
                 )
             }
             composable(HisabTab.Accounts.route) {
-                AccountsScreen()
+                AccountsScreen(
+                    onOpenCreditCards = { cardId ->
+                        navController.navigate(HisabRoute.CreditCards.createRoute(cardId))
+                    }
+                )
             }
             composable(HisabTab.Insights.route) {
                 InsightsScreen(
@@ -253,11 +261,28 @@ fun HisabMainScaffold(
                     onOpenRecurring = { navController.navigate(HisabRoute.Recurring.route) },
                     onOpenLoans = { navController.navigate(HisabRoute.Emis.route) },
                     onOpenAccounts = { navController.navigate(HisabTab.Accounts.route) },
+                    onOpenCreditCards = { navController.navigate(HisabRoute.CreditCards.createRoute()) },
                     onOpenReports = { navController.navigate(HisabRoute.Reports.route) },
                     onOpenImport = { navController.navigate(HisabRoute.ImportStatement.route) },
                     onOpenAccountSettings = { navController.navigate(HisabRoute.AccountSettings.route) },
                     onOpenSecurity = { navController.navigate(HisabRoute.SecuritySettings.route) },
                     onOpenSmsSettings = { navController.navigate(HisabRoute.SmsSettings.route) },
+                    onOpenGmailSync = { navController.navigate(HisabRoute.GmailSync.route) }
+                )
+            }
+            composable(
+                route = HisabRoute.CreditCards.route,
+                arguments = listOf(
+                    navArgument("cardId") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    }
+                )
+            ) { backStackEntry ->
+                CreditCardsScreen(
+                    initialCardId = backStackEntry.arguments?.getString("cardId"),
+                    onBack = { navController.popBackStack() },
                     onOpenGmailSync = { navController.navigate(HisabRoute.GmailSync.route) }
                 )
             }

@@ -18,6 +18,7 @@ import com.hisab360.app.core.database.AccountStatus
 import com.hisab360.app.core.database.AccountType
 import com.hisab360.app.core.database.TransactionType
 import com.hisab360.app.core.database.entity.AccountEntity
+import com.hisab360.app.core.database.entity.CreditCardEntity
 import com.hisab360.app.core.database.entity.TransactionEntity
 import com.hisab360.app.core.designsystem.AccountCard
 import com.hisab360.app.core.designsystem.Hisab360Theme
@@ -26,6 +27,10 @@ import com.hisab360.app.data.repository.DashboardSummary
 import com.hisab360.app.feature.authentication.AppLockScreen
 import com.hisab360.app.feature.authentication.CloudAuthUiState
 import com.hisab360.app.feature.authentication.CloudLoginContent
+import com.hisab360.app.feature.creditcards.CardNetwork
+import com.hisab360.app.feature.creditcards.CardVisualTheme
+import com.hisab360.app.feature.creditcards.PhysicalCreditCardMockup
+import com.hisab360.app.feature.creditcards.computeCardDueBadge
 import com.hisab360.app.feature.dashboard.DashboardScreen
 import com.hisab360.app.feature.dashboard.DashboardUiState
 import com.hisab360.app.feature.dashboard.TransactionRowCard
@@ -369,5 +374,49 @@ class HisabUiTest {
         composeRule.onNodeWithText("₹9,500.00").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Account actions for Cash Wallet (Demo)").performClick()
         composeRule.onNodeWithText("Delete Account").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
+    fun physicalCreditCardMockupRendersBankDueUtilizationAndPayAction() {
+        val now = System.currentTimeMillis()
+        var payClicked = false
+        val card = CreditCardEntity(
+            id = "card-test-1",
+            userId = "u1",
+            bankName = "Axis Bank",
+            nickname = "Sanjaya Panda",
+            maskedNumber = "•••• 9271",
+            creditLimitPaise = 20_000_000L,
+            outstandingPaise = 3_199_900L,
+            billingCycleDay = 20,
+            dueDayOfMonth = 5,
+            createdAt = now,
+            updatedAt = now
+        )
+        val badge = computeCardDueBadge(card, emptyList())
+        composeRule.setContent {
+            Hisab360Theme(darkTheme = false) {
+                PhysicalCreditCardMockup(
+                    card = card,
+                    theme = CardVisualTheme.AXIS_MAGENTA,
+                    network = CardNetwork.RUPAY,
+                    dueBadge = badge,
+                    showPayButton = true,
+                    payButtonLabel = "Pay now",
+                    showUtilizationPill = true,
+                    showEdgeProgress = true,
+                    onPayClick = { payClicked = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("AXIS BANK").assertIsDisplayed()
+        composeRule.onNodeWithText("SANJAYA PANDA").assertIsDisplayed()
+        composeRule.onNodeWithText("•• 9271").assertIsDisplayed()
+        composeRule.onNodeWithText("₹31,999.00").assertIsDisplayed()
+        composeRule.onNodeWithText("16.0%").assertIsDisplayed()
+        composeRule.onNodeWithText("Pay now").assertIsDisplayed().performClick()
+        assertTrue(payClicked)
     }
 }
