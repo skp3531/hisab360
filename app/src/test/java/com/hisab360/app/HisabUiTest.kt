@@ -1,7 +1,10 @@
 package com.hisab360.app
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -10,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import com.hisab360.app.core.database.AccountStatus
 import com.hisab360.app.core.database.AccountType
 import com.hisab360.app.core.database.TransactionType
@@ -26,6 +30,7 @@ import com.hisab360.app.feature.dashboard.DashboardScreen
 import com.hisab360.app.feature.dashboard.DashboardUiState
 import com.hisab360.app.feature.dashboard.TransactionRowCard
 import com.hisab360.app.feature.reports.CategorySpendItem
+import com.hisab360.app.feature.transactions.DeleteTransactionDialogContent
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -289,7 +294,7 @@ class HisabUiTest {
                     accountName = "Cash Wallet (Demo)",
                     onClick = {},
                     onEdit = {},
-                    onReverse = {}
+                    onDelete = {}
                 )
             }
         }
@@ -300,7 +305,43 @@ class HisabUiTest {
         composeRule.onNodeWithContentDescription("Transaction actions").performClick()
         composeRule.onNodeWithText("View Details").assertIsDisplayed()
         composeRule.onNodeWithText("Edit Transaction").assertIsDisplayed()
-        composeRule.onNodeWithText("Reverse / Delete").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete Transaction").assertIsDisplayed()
+    }
+
+    @Test
+    fun deleteTransactionDialogRequiresDoubleConfirmationWithDeleteText() {
+        val now = System.currentTimeMillis()
+        var confirmed = false
+        val txn = TransactionEntity(
+            id = "txn-del-1",
+            userId = "u1",
+            sourceAccountId = "acc-1",
+            amountPaise = 12_500L,
+            type = TransactionType.EXPENSE,
+            categoryName = "Food",
+            merchant = "Tea House",
+            effectiveAt = now,
+            createdAt = now,
+            updatedAt = now
+        )
+        composeRule.setContent {
+            Hisab360Theme {
+                DeleteTransactionDialogContent(
+                    txn = txn,
+                    onDismiss = {},
+                    onConfirmDelete = { confirmed = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Delete Transaction?").assertIsDisplayed()
+        composeRule.onNodeWithText("Continue").performClick()
+
+        composeRule.onNodeWithText("Confirm Permanent Delete").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete Entry").assertIsNotEnabled()
+        composeRule.onNode(hasSetTextAction()).performTextInput("DELETE")
+        composeRule.onNodeWithText("Delete Entry").assertIsEnabled().performClick()
+        assertTrue(confirmed)
     }
 
     @Test

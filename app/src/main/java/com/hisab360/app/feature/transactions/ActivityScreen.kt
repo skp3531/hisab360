@@ -58,7 +58,7 @@ fun ActivityScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var inspectedTxn by remember { mutableStateOf<TransactionEntity?>(null) }
     var editingTxn by remember { mutableStateOf<TransactionEntity?>(null) }
-    var reversingTxn by remember { mutableStateOf<TransactionEntity?>(null) }
+    var deletingTxn by remember { mutableStateOf<TransactionEntity?>(null) }
     var showApproveAllConfirm by remember { mutableStateOf(false) }
 
     val today = remember { DateTimeUtils.todayIst() }
@@ -288,7 +288,7 @@ fun ActivityScreen(
                         onClick = { inspectedTxn = txn },
                         onEdit = { editingTxn = txn },
                         onVerify = { viewModel.verifyTransaction(txn.id) },
-                        onReverse = { reversingTxn = txn }
+                        onDelete = { deletingTxn = txn }
                     )
                 }
             }
@@ -309,8 +309,8 @@ fun ActivityScreen(
                 viewModel.verifyTransaction(txn.id)
                 inspectedTxn = null
             },
-            onRequestReverse = {
-                reversingTxn = txn
+            onRequestDelete = {
+                deletingTxn = txn
                 inspectedTxn = null
             }
         )
@@ -327,13 +327,13 @@ fun ActivityScreen(
         )
     }
 
-    reversingTxn?.let { txn ->
-        ReverseTransactionDialog(
+    deletingTxn?.let { txn ->
+        DeleteTransactionDialog(
             txn = txn,
-            onDismiss = { reversingTxn = null },
-            onConfirmReverse = { reason ->
-                viewModel.reverseTransaction(txn.id, reason)
-                reversingTxn = null
+            onDismiss = { deletingTxn = null },
+            onConfirmDelete = {
+                viewModel.deleteTransaction(txn.id)
+                deletingTxn = null
             }
         )
     }

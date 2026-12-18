@@ -570,6 +570,15 @@ class LedgerRepository @Inject constructor(
         )
     }
 
+    suspend fun deleteTransaction(transactionId: String, reason: String = "User deleted transaction") {
+        accountingEngine.deleteTransaction(
+            userId = activeUserId(),
+            deviceId = deviceId(),
+            transactionId = transactionId,
+            reason = reason.ifBlank { "User deleted transaction" }
+        )
+    }
+
     suspend fun editTransaction(
         originalId: String,
         newAmountPaise: Long,
@@ -677,9 +686,7 @@ class LedgerRepository @Inject constructor(
         val now = DateTimeUtils.nowEpochMillis()
         val demoTxns = transactionDao.getAllOnce(userId).filter { it.isDemoData }
         demoTxns.forEach { txn ->
-            if (txn.verificationStatus != VerificationStatus.REVERSED) {
-                runCatching { reverseTransaction(txn.id, "Removed demo data") }
-            }
+            runCatching { deleteTransaction(txn.id, "Removed demo data") }
         }
         accountDao.getAllOnce(userId)
             .filter { it.name.endsWith("(Demo)") }

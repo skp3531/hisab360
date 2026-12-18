@@ -275,6 +275,109 @@ class DoubleEntryAccountingEngine @Inject constructor(
         }
     }
 
+    /**
+     * Soft-deletes a transaction and its linked journal entries/lines atomically, restoring
+     * affected account/card balances while keeping Trial Balance (`Debits = Credits`) exact.
+     * Legacy reversed/reversal pairs are removed together with zero extra balance delta.
+     */
+    suspend fun deleteTransaction(
+        userId: String,
+        deviceId: String,
+        transactionId: String,
+        reason: String = "User deleted transaction"
+    ) {
+        val now = DateTimeUtils.nowEpochMillis()
+        db.withTransaction {
+            val target = transactionDao.getById(transactionId)
+                ?: error("Transaction $transactionId not found")
+
+            val toDelete = mutableListOf(target)
+            when {
+                target.verificationStatus == VerificationStatus.REVERSED -> {
+                    toDelete += transactionDao.getReversalsForTransaction(userId, target.id)
+                }
+                target.reversedTransactionId != null -> {
+                    val original = transactionDao.getById(target.reversedTransactionId)
+                    if (original != null && original.verificationStatus == VerificationStatus.REVERSED) {
+                        toDelete += original
+                    }
+                }
+                else -> {
+                    applyEntityBalanceUpdates(target, sign = -1L, now = now)
+                }
+            }
+
+            toDelete.distinctBy { it.id }.forEach { txn ->
+                softDeleteSingleTransactionAndLedger(userId, txn, now)
+            }
+
+            auditDao.insert(
+                AuditEventEntity(
+                    id = UuidProvider.newUuid(),
+                    userId = userId,
+                    entityType = "transaction",
+                    entityId = target.id,
+                    action = "DELETED",
+                    summary = "Deleted transaction ${target.id}: $reason",
+                    deviceId = deviceId,
+                    createdAt = now
+                )
+            )
+        }
+    }
+
+    private suspend fun softDeleteSingleTransactionAndLedger(
+        userId: String,
+        txn: TransactionEntity,
+        now: Long
+    ) {
+        val entries = ledgerDao.getEntriesForTransaction(txn.id)
+        entries.forEach { entry ->
+            val payload = buildJsonObject {
+                put("id", entry.id)
+                put("user_id", entry.userId)
+                put("transaction_id", entry.transactionId)
+                put("idempotency_key", entry.idempotencyKey)
+                put("entry_date", entry.entryDate)
+                put("timezone", entry.timezone)
+                put("description", entry.description)
+                put("is_reversal", entry.isReversal)
+                put("reverses_entry_id", entry.reversesEntryId)
+                put("total_debits_paise", entry.totalDebitsPaise)
+                put("total_credits_paise", entry.totalCreditsPaise)
+                put("created_at", entry.createdAt)
+                put("updated_at", now)
+                put("deleted_at", now)
+            }.toString()
+            syncDao.upsert(
+                SyncOperationEntity(
+                    id = UuidProvider.newUuid(),
+                    userId = userId,
+                    entityType = "journal_entries",
+                    entityId = entry.id,
+                    opType = SyncOpType.SOFT_DELETE,
+                    payloadJson = payload,
+                    baseVersion = 1L,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        }
+        ledgerDao.softDeleteLinesForTransaction(txn.id, now)
+        ledgerDao.softDeleteEntriesForTransaction(txn.id, now)
+        transactionDao.softDeleteSourcesForTransaction(txn.id, now)
+        transactionDao.softDelete(txn.id, now)
+        enqueueTransactionSync(
+            txn.copy(
+                deletedAt = now,
+                updatedAt = now,
+                version = txn.version + 1L,
+                syncState = SyncState.PENDING
+            ),
+            now
+        )
+    }
+
     suspend fun postCardEmiConversion(
         userId: String,
         deviceId: String,
@@ -810,8 +913,12 @@ class DoubleEntryAccountingEngine @Inject constructor(
             put("reference_number", txn.referenceNumber)
             put("capture_source", txn.captureSource.name)
             put("verification_status", txn.verificationStatus.name)
+            put("reversed_transaction_id", txn.reversedTransactionId)
+            put("is_recurring_instance", txn.isRecurringInstance)
+            put("created_at", txn.createdAt)
             put("version", txn.version)
             put("updated_at", txn.updatedAt)
+            put("deleted_at", txn.deletedAt)
         }.toString()
         syncDao.upsert(
             SyncOperationEntity(

@@ -64,6 +64,12 @@ interface TransactionDao {
     @Query("UPDATE transactions SET deletedAt = :deletedAt, updatedAt = :deletedAt, version = version + 1, syncState = 'PENDING' WHERE id = :transactionId")
     suspend fun softDelete(transactionId: String, deletedAt: Long)
 
+    @Query("SELECT * FROM transactions WHERE userId = :userId AND reversedTransactionId = :originalId AND deletedAt IS NULL")
+    suspend fun getReversalsForTransaction(userId: String, originalId: String): List<TransactionEntity>
+
+    @Query("UPDATE transaction_sources SET deletedAt = :deletedAt, updatedAt = :deletedAt, syncState = 'PENDING' WHERE transactionId = :transactionId AND deletedAt IS NULL")
+    suspend fun softDeleteSourcesForTransaction(transactionId: String, deletedAt: Long)
+
     @Query("DELETE FROM transactions WHERE userId = :userId AND isDemoData = 1")
     suspend fun deleteDemoTransactions(userId: String)
 }
@@ -96,6 +102,12 @@ interface LedgerDao {
 
     @Query("SELECT * FROM journal_lines WHERE userId = :userId AND deletedAt IS NULL")
     suspend fun getAllLines(userId: String): List<JournalLineEntity>
+
+    @Query("UPDATE journal_lines SET deletedAt = :deletedAt, updatedAt = :deletedAt, syncState = 'PENDING' WHERE journalEntryId IN (SELECT id FROM journal_entries WHERE transactionId = :transactionId AND deletedAt IS NULL) AND deletedAt IS NULL")
+    suspend fun softDeleteLinesForTransaction(transactionId: String, deletedAt: Long)
+
+    @Query("UPDATE journal_entries SET deletedAt = :deletedAt, updatedAt = :deletedAt, syncState = 'PENDING' WHERE transactionId = :transactionId AND deletedAt IS NULL")
+    suspend fun softDeleteEntriesForTransaction(transactionId: String, deletedAt: Long)
 
     @Query("SELECT COALESCE(SUM(debitPaise), 0) FROM journal_lines WHERE ledgerAccountId = :ledgerAccountId AND deletedAt IS NULL")
     suspend fun sumDebitsForAccount(ledgerAccountId: String): Long

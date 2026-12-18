@@ -61,8 +61,8 @@ import com.hisab360.app.feature.settings.MoreScreen
 import com.hisab360.app.feature.settings.SecuritySettingsScreen
 import com.hisab360.app.feature.settings.SmsSettingsScreen
 import com.hisab360.app.feature.transactions.ActivityScreen
+import com.hisab360.app.feature.transactions.DeleteTransactionDialog
 import com.hisab360.app.feature.transactions.EditTransactionSheet
-import com.hisab360.app.feature.transactions.ReverseTransactionDialog
 import com.hisab360.app.feature.transactions.TransactionDetailsSheet
 
 @Composable
@@ -78,7 +78,7 @@ fun HisabMainScaffold(
     var activeEntryType by remember { mutableStateOf<TransactionType?>(null) }
     var homeInspectedTxn by remember { mutableStateOf<TransactionEntity?>(null) }
     var homeEditingTxn by remember { mutableStateOf<TransactionEntity?>(null) }
-    var homeReversingTxn by remember { mutableStateOf<TransactionEntity?>(null) }
+    var homeDeletingTxn by remember { mutableStateOf<TransactionEntity?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(dashboardState.feedbackMessage) {
@@ -220,7 +220,7 @@ fun HisabMainScaffold(
                     onInspectTransaction = { homeInspectedTxn = it },
                     onEditTransaction = { homeEditingTxn = it },
                     onVerifyTransaction = { dashboardViewModel.verifyTransaction(it.id) },
-                    onReverseTransaction = { homeReversingTxn = it }
+                    onDeleteTransaction = { homeDeletingTxn = it }
                 )
             }
             composable(HisabTab.Activity.route) {
@@ -337,8 +337,8 @@ fun HisabMainScaffold(
                 dashboardViewModel.verifyTransaction(txn.id)
                 homeInspectedTxn = null
             },
-            onRequestReverse = {
-                homeReversingTxn = txn
+            onRequestDelete = {
+                homeDeletingTxn = txn
                 homeInspectedTxn = null
             }
         )
@@ -355,13 +355,13 @@ fun HisabMainScaffold(
         )
     }
 
-    homeReversingTxn?.let { txn ->
-        ReverseTransactionDialog(
+    homeDeletingTxn?.let { txn ->
+        DeleteTransactionDialog(
             txn = txn,
-            onDismiss = { homeReversingTxn = null },
-            onConfirmReverse = { reason ->
-                dashboardViewModel.reverseTransaction(txn.id, reason)
-                homeReversingTxn = null
+            onDismiss = { homeDeletingTxn = null },
+            onConfirmDelete = {
+                dashboardViewModel.deleteTransaction(txn.id)
+                homeDeletingTxn = null
             }
         )
     }

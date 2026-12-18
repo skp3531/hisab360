@@ -51,7 +51,7 @@ fun TransactionDetailsSheet(
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
     onVerify: () -> Unit,
-    onRequestReverse: () -> Unit
+    onRequestDelete: () -> Unit
 ) {
     val isReversal = txn.reversedTransactionId != null
     val isReversed = txn.verificationStatus == VerificationStatus.REVERSED
@@ -162,22 +162,36 @@ fun TransactionDetailsSheet(
                         Text("Edit")
                     }
                     OutlinedButton(
-                        onClick = onRequestReverse,
+                        onClick = onRequestDelete,
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, HisabTheme.colors.expense.copy(alpha = 0.7f)),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = HisabTheme.colors.expense),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Reverse / Delete")
+                        Text("Delete")
                     }
                 }
             } else {
-                Spacer(Modifier.height(4.dp))
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.align(Alignment.End)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Close")
+                    OutlinedButton(
+                        onClick = onRequestDelete,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, HisabTheme.colors.expense.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = HisabTheme.colors.expense),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Delete")
+                    }
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Close")
+                    }
                 }
             }
         }
@@ -337,55 +351,104 @@ fun EditTransactionSheet(
 }
 
 @Composable
-fun ReverseTransactionDialog(
+fun DeleteTransactionDialog(
     txn: TransactionEntity,
     onDismiss: () -> Unit,
-    onConfirmReverse: (reason: String) -> Unit
+    onConfirmDelete: () -> Unit
 ) {
-    var reason by remember(txn.id) { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = HisabTheme.colors.surface,
-        title = {
-            Text(
-                text = "Reverse / Delete Entry?",
-                style = MaterialTheme.typography.titleLarge,
-                color = HisabTheme.colors.textPrimary
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        androidx.compose.material3.Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = HisabTheme.colors.surface,
+            tonalElevation = 6.dp
+        ) {
+            DeleteTransactionDialogContent(
+                txn = txn,
+                onDismiss = onDismiss,
+                onConfirmDelete = onConfirmDelete,
+                modifier = Modifier.padding(24.dp)
             )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "This posts an offsetting reversal for ${txn.merchant.ifBlank { txn.categoryName }} (${MoneyFormatter.formatInr(txn.amountPaise)}) so your double-entry ledger stays balanced.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = HisabTheme.colors.textSecondary
-                )
-                OutlinedTextField(
-                    value = reason,
-                    onValueChange = { reason = it },
-                    label = { Text("Reason (Optional)") },
-                    placeholder = { Text("e.g., Duplicate or entered by mistake") },
-                    shape = RoundedCornerShape(12.dp),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+        }
+    }
+}
+
+@Composable
+fun DeleteTransactionDialogContent(
+    txn: TransactionEntity,
+    onDismiss: () -> Unit,
+    onConfirmDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var step by remember(txn.id) { mutableStateOf(1) }
+    var confirmText by remember(txn.id) { mutableStateOf("") }
+    val isLegacyReversedPair =
+        txn.verificationStatus == VerificationStatus.REVERSED || txn.reversedTransactionId != null
+    val isTextValid = confirmText.trim().equals("DELETE", ignoreCase = true)
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = if (step == 1) "Delete Transaction?" else "Confirm Permanent Delete",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = HisabTheme.colors.textPrimary
+        )
+
+        if (step == 1) {
+            val label = txn.merchant.ifBlank { txn.categoryName }
+            val amountText = MoneyFormatter.formatInr(txn.amountPaise)
+            val summary = if (isLegacyReversedPair) {
+                "Delete $label ($amountText) and its paired reversal entry? Account balances remain unchanged and Debits = Credits stays balanced."
+            } else {
+                "Delete $label ($amountText)? This permanently removes the entry and restores the affected account balance."
             }
-        },
-        confirmButton = {
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = HisabTheme.colors.textSecondary
+            )
+        } else {
+            Text(
+                text = "Step 2 of 2: Type DELETE below to permanently delete this entry.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = HisabTheme.colors.textSecondary
+            )
+            OutlinedTextField(
+                value = confirmText,
+                onValueChange = { confirmText = it },
+                label = { Text("Type DELETE to confirm") },
+                placeholder = { Text("DELETE") },
+                shape = RoundedCornerShape(12.dp),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
             Button(
-                onClick = { onConfirmReverse(reason) },
+                onClick = {
+                    if (step == 1) {
+                        step = 2
+                    } else {
+                        onConfirmDelete()
+                    }
+                },
+                enabled = step == 1 || isTextValid,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = HisabTheme.colors.expense,
                     contentColor = Color.White
                 )
             ) {
-                Text("Reverse Entry")
+                Text(if (step == 1) "Continue" else "Delete Entry")
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
-    )
+    }
 }

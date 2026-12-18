@@ -585,4 +585,46 @@ class AccountingAndDatabaseTest {
         assertTrue(debits > 0L)
         assertEquals(debits, credits)
     }
+
+    @Test
+    fun deletesTransactionAndPreservesBalancedLedgerAndAccountBalance() = runBlocking {
+        ledgerRepo.ensureBootstrapped()
+        val now = System.currentTimeMillis()
+        val bank = ledgerRepo.createAccount("HDFC", "HDFC", AccountType.SAVINGS, "4821", 1_000_000L, now)
+
+        val expTxn = ledgerRepo.recordTransaction(
+            type = TransactionType.EXPENSE,
+            amountPaise = 45_000L,
+            sourceAccountId = bank.id,
+            categoryName = "Groceries",
+            merchant = "Local Mart",
+            effectiveAtMillis = now
+        )
+        assertEquals(955_000L, db.accountDao().getById(bank.id)!!.currentBalancePaise)
+
+        ledgerRepo.deleteTransaction(expTxn.id, "Removed duplicate")
+        assertNull(db.transactionDao().getById(expTxn.id))
+        assertEquals(1_000_000L, db.accountDao().getById(bank.id)!!.currentBalancePaise)
+        assertTrue(ledgerRepo.observeTransactions().first().none { it.id == expTxn.id })
+
+        // Legacy reversed pair cleanup must not alter account balance twice and must stay balanced
+        val legacyExp = ledgerRepo.recordTransaction(
+            type = TransactionType.EXPENSE,
+            amountPaise = 30_000L,
+            sourceAccountId = bank.id,
+            categoryName = "Food",
+            merchant = "Old Cafe",
+            effectiveAtMillis = now
+        )
+        ledgerRepo.reverseTransaction(legacyExp.id, "Legacy reversal")
+        assertEquals(1_000_000L, db.accountDao().getById(bank.id)!!.currentBalancePaise)
+
+        ledgerRepo.deleteTransaction(legacyExp.id, "Clean legacy pair")
+        assertNull(db.transactionDao().getById(legacyExp.id))
+        assertEquals(1_000_000L, db.accountDao().getById(bank.id)!!.currentBalancePaise)
+        assertTrue(ledgerRepo.observeTransactions().first().none { it.reversedTransactionId == legacyExp.id })
+
+        val (debits, credits) = ledgerRepo.getTrialBalance()
+        assertEquals(debits, credits)
+    }
 }

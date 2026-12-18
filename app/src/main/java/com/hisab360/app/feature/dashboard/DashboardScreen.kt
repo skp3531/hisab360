@@ -91,7 +91,7 @@ fun DashboardScreen(
     onInspectTransaction: ((TransactionEntity) -> Unit)? = null,
     onEditTransaction: ((TransactionEntity) -> Unit)? = null,
     onVerifyTransaction: ((TransactionEntity) -> Unit)? = null,
-    onReverseTransaction: ((TransactionEntity) -> Unit)? = null,
+    onDeleteTransaction: ((TransactionEntity) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -358,7 +358,7 @@ fun DashboardScreen(
                     onClick = { onInspectTransaction?.invoke(txn) ?: onOpenActivity() },
                     onEdit = onEditTransaction?.let { cb -> { cb(txn) } },
                     onVerify = onVerifyTransaction?.let { cb -> { cb(txn) } },
-                    onReverse = onReverseTransaction?.let { cb -> { cb(txn) } }
+                    onDelete = onDeleteTransaction?.let { cb -> { cb(txn) } }
                 )
             }
         }
@@ -449,13 +449,13 @@ fun TransactionRowCard(
     onClick: () -> Unit,
     onEdit: (() -> Unit)? = null,
     onVerify: (() -> Unit)? = null,
-    onReverse: (() -> Unit)? = null
+    onDelete: (() -> Unit)? = null
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val isReversal = txn.reversedTransactionId != null
     val isReversed = txn.verificationStatus == VerificationStatus.REVERSED
     val canMutate = !isReversed && !isReversal
-    val showMenu = onEdit != null || onVerify != null || onReverse != null
+    val showMenu = onEdit != null || onVerify != null || onDelete != null
     val isIncomeLike = !isReversal && (
         txn.type == TransactionType.INCOME ||
             txn.type == TransactionType.REFUND ||
@@ -583,12 +583,12 @@ fun TransactionRowCard(
                                         }
                                     )
                                 }
-                                if (onReverse != null && canMutate) {
+                                if (onDelete != null) {
                                     DropdownMenuItem(
-                                        text = { Text("Reverse / Delete", color = HisabTheme.colors.expense) },
+                                        text = { Text("Delete Transaction", color = HisabTheme.colors.expense) },
                                         onClick = {
                                             menuExpanded = false
-                                            onReverse()
+                                            onDelete()
                                         }
                                     )
                                 }

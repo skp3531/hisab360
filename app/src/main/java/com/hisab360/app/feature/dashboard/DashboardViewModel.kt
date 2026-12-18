@@ -203,14 +203,14 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
-    fun reverseTransaction(txnId: String, reason: String) {
+    fun deleteTransaction(txnId: String) {
         viewModelScope.launch {
             runCatching {
-                ledgerRepository.reverseTransaction(txnId, reason)
+                ledgerRepository.deleteTransaction(txnId)
             }.onSuccess {
-                feedbackMessage.value = "Auditable reversal entry posted"
+                feedbackMessage.value = "Transaction deleted"
             }.onFailure { err ->
-                errorMessage.value = err.message ?: "Unable to reverse transaction"
+                errorMessage.value = err.message ?: "Unable to delete transaction"
             }
         }
     }
