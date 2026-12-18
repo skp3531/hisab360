@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.hisab360.app.core.database.TransactionType
 import com.hisab360.app.core.database.VerificationStatus
 import com.hisab360.app.core.database.entity.TransactionEntity
+import com.hisab360.app.core.security.SecurityPreferences
 import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.core.utilities.MoneyFormatter
 import com.hisab360.app.data.repository.LedgerRepository
@@ -31,7 +32,8 @@ data class ActivityUiState(
 @HiltViewModel
 class ActivityViewModel @Inject constructor(
     private val ledgerRepository: LedgerRepository,
-    private val smsInboxScanner: SmsInboxScanner
+    private val smsInboxScanner: SmsInboxScanner,
+    private val prefs: SecurityPreferences
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
@@ -166,14 +168,34 @@ class ActivityViewModel @Inject constructor(
         }
     }
 
+    fun hasSmsPermission(): Boolean = smsInboxScanner.hasSmsPermission()
+
+    fun enableConsentAndScanSms() {
+        prefs.setSmsConsentGranted(true)
+        scanRecentSms()
+    }
+
     fun scanRecentSms() {
         viewModelScope.launch {
             if (!smsInboxScanner.hasSmsPermission()) {
-                statusMessage.value = "Enable SMS consent & permissions in Settings -> SMS Detection first."
+                statusMessage.value = "Grant SMS permissions to check and add bank SMS transactions."
                 return@launch
             }
-            val result = smsInboxScanner.scanRecentBankSms()
-            statusMessage.value = "Scanned ${result.scannedCount} SMS: ${result.importedForReviewCount} added for review, ${result.skippedDuplicatesCount} duplicates skipped."
+            if (!prefs.smsConsentGranted.value) {
+                prefs.setSmsConsentGranted(true)
+            }
+            runCatching {
+                smsInboxScanner.scanRecentBankSms()
+            }.onSuccess { result ->
+                statusMessage.value = buildString {
+                    append("Checked ${result.scannedCount} SMS: ")
+                    append("${result.autoAddedCount} auto-added")
+                    if (result.importedForReviewCount > 0) append(", ${result.importedForReviewCount} pending review")
+                    append(", ${result.skippedDuplicatesCount} duplicates skipped.")
+                }
+            }.onFailure { err ->
+                statusMessage.value = err.message ?: "Unable to scan SMS messages"
+            }
         }
     }
 

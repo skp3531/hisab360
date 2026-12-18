@@ -5,14 +5,11 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
-import com.hisab360.app.core.database.CaptureSource
 import com.hisab360.app.core.database.HisabDatabase
-import com.hisab360.app.core.database.TransactionType
 import com.hisab360.app.core.database.VerificationStatus
 import com.hisab360.app.core.security.SecurityPreferences
 import com.hisab360.app.core.utilities.DateTimeUtils
 import com.hisab360.app.data.repository.LedgerRepository
-import com.hisab360.app.domain.accounting.DuplicateConfidence
 import com.hisab360.app.domain.accounting.DuplicateDetector
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +52,7 @@ class SmsInboxScanner @Inject constructor(
         val userId = ledgerRepository.activeUserId()
         val accounts = db.accountDao().getAllOnce(userId)
         val cards = db.creditCardDao().getCardsOnce(userId)
+        val loans = db.loanDao().getLoansOnce(userId)
         if (accounts.isEmpty() && cards.isEmpty()) return@withContext SmsScanResult(0, 0, 0, 0)
 
         val cutoff = DateTimeUtils.nowEpochMillis() - daysBack.toLong() * 86_400_000L
@@ -83,75 +81,27 @@ class SmsInboxScanner @Inject constructor(
                 val ts = if (dateIdx >= 0) c.getLong(dateIdx) else DateTimeUtils.nowEpochMillis()
 
                 val parsed = BankSmsParser.parseIfAllowed(sender, body, prefs.getEnabledSmsSenders()) ?: continue
-                val matchedCard = if (parsed.maskedLast4.isNotBlank() &&
-                    parsed.transactionType == TransactionType.CREDIT_CARD_PURCHASE
-                ) {
-                    cards.firstOrNull { it.maskedNumber.endsWith(parsed.maskedLast4) }
-                } else null
+                val outcome = runCatching {
+                    SmsTransactionRecorder.recordParsedSms(
+                        parsed = parsed,
+                        timestampMillis = ts,
+                        userId = userId,
+                        accounts = accounts,
+                        cards = cards,
+                        loans = loans,
+                        prefs = prefs,
+                        ledgerRepository = ledgerRepository,
+                        duplicateDetector = duplicateDetector
+                    )
+                }.getOrNull() ?: continue
 
-                val matchedAccount = if (matchedCard == null && parsed.maskedLast4.isNotBlank()) {
-                    accounts.firstOrNull { it.maskedNumber.endsWith(parsed.maskedLast4) }
-                } else if (matchedCard == null) {
-                    accounts.firstOrNull()
-                } else null
-
-                if (matchedCard == null && matchedAccount == null) continue
-
-                val fingerprint = DuplicateDetector.computeFingerprint(
-                    "SMS",
-                    parsed.amountPaise.toString(),
-                    parsed.maskedLast4,
-                    parsed.referenceNumber.ifBlank { (ts / 60_000L).toString() }
-                )
-
-                val assessment = duplicateDetector.assessCandidate(
-                    userId = userId,
-                    sourceFingerprint = fingerprint,
-                    amountPaise = parsed.amountPaise,
-                    effectiveAtMillis = ts,
-                    isCredit = parsed.transactionType == TransactionType.INCOME ||
-                        parsed.transactionType == TransactionType.REFUND,
-                    referenceNumber = parsed.referenceNumber,
-                    merchant = parsed.merchant,
-                    accountId = matchedAccount?.id,
-                    creditCardId = matchedCard?.id
-                )
-
-                if (assessment.confidence == DuplicateConfidence.EXACT_SOURCE_FINGERPRINT ||
-                    assessment.confidence == DuplicateConfidence.EXACT_REFERENCE_MATCH
-                ) {
-                    skippedDuplicates++
-                    continue
+                when (outcome) {
+                    SmsRecordOutcome.SkippedDuplicate -> skippedDuplicates++
+                    SmsRecordOutcome.SkippedUnmatched -> Unit
+                    is SmsRecordOutcome.Recorded -> {
+                        if (outcome.status == VerificationStatus.VERIFIED) autoAdded++ else importedForReview++
+                    }
                 }
-
-                val targetStatus = if (
-                    prefs.smsAutoAddVerified.value &&
-                    !parsed.isAmbiguous &&
-                    assessment.confidence == DuplicateConfidence.NONE
-                ) {
-                    VerificationStatus.VERIFIED
-                } else {
-                    VerificationStatus.PENDING_REVIEW
-                }
-
-                ledgerRepository.recordTransaction(
-                    type = if (matchedCard != null) TransactionType.CREDIT_CARD_PURCHASE else parsed.transactionType,
-                    amountPaise = parsed.amountPaise,
-                    sourceAccountId = if (parsed.transactionType != TransactionType.INCOME && matchedCard == null) matchedAccount?.id else null,
-                    destinationAccountId = if (parsed.transactionType == TransactionType.INCOME || parsed.transactionType == TransactionType.REFUND) matchedAccount?.id else null,
-                    creditCardId = matchedCard?.id,
-                    categoryName = parsed.suggestedCategory,
-                    merchant = parsed.merchant,
-                    description = "Auto-detected from ${parsed.bankHint} SMS",
-                    effectiveAtMillis = ts,
-                    paymentMethod = parsed.paymentMethod,
-                    referenceNumber = parsed.referenceNumber,
-                    captureSource = CaptureSource.SMS,
-                    verificationStatus = targetStatus,
-                    sourceFingerprint = fingerprint,
-                    rawSnippetRedacted = parsed.redactedSnippet
-                )
-                if (targetStatus == VerificationStatus.VERIFIED) autoAdded++ else importedForReview++
             }
         }
         prefs.setLastSmsScanTimestamp(DateTimeUtils.nowEpochMillis())

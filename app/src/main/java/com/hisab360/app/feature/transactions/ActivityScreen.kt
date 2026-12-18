@@ -1,5 +1,8 @@
 package com.hisab360.app.feature.transactions
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -61,6 +64,14 @@ fun ActivityScreen(
     var deletingTxn by remember { mutableStateOf<TransactionEntity?>(null) }
     var showApproveAllConfirm by remember { mutableStateOf(false) }
 
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        if (grants.values.all { it }) {
+            viewModel.enableConsentAndScanSms()
+        }
+    }
+
     val today = remember { DateTimeUtils.todayIst() }
     val currentYm = remember { YearMonth.from(today) }
     val grouped = remember(state.transactions, today) {
@@ -117,7 +128,15 @@ fun ActivityScreen(
                     Text("Import File", maxLines = 1)
                 }
                 OutlinedButton(
-                    onClick = viewModel::scanRecentSms,
+                    onClick = {
+                        if (viewModel.hasSmsPermission()) {
+                            viewModel.scanRecentSms()
+                        } else {
+                            smsPermissionLauncher.launch(
+                                arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
+                            )
+                        }
+                    },
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)

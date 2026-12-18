@@ -665,4 +665,90 @@ class AccountingAndDatabaseTest {
         val (debits, credits) = ledgerRepo.getTrialBalance()
         assertEquals(debits, credits)
     }
+
+    @Test
+    fun smsRecorderSafelyHandlesUnmatchedCardAtmEmiAndAutoAddsCleanDebit() = runBlocking {
+        ledgerRepo.ensureBootstrapped()
+        val now = System.currentTimeMillis()
+        val bank = ledgerRepo.createAccount("SBI", "SBI", AccountType.SAVINGS, "3596", 1_000_000L, now)
+        val accounts = listOf(bank)
+
+        // 1. Unmatched Credit Card SMS must NOT throw "Card purchase requires creditCardId"
+        val cardSms = com.hisab360.app.feature.sms.BankSmsParser.parse(
+            "HDFCBK",
+            "INR 1,200.00 spent on Credit Card XX9999 at AMAZON PAY on 18-12-2026."
+        )!!
+        val r1 = com.hisab360.app.feature.sms.SmsTransactionRecorder.recordParsedSms(
+            parsed = cardSms,
+            timestampMillis = now,
+            userId = ledgerRepo.activeUserId(),
+            accounts = accounts,
+            cards = emptyList(),
+            loans = emptyList(),
+            prefs = prefs,
+            ledgerRepository = ledgerRepo,
+            duplicateDetector = duplicateDetector
+        )
+        assertTrue(r1 is com.hisab360.app.feature.sms.SmsRecordOutcome.Recorded)
+
+        // 2. ATM withdrawal SMS without a Cash Wallet must NOT crash Transfer
+        val atmSms = com.hisab360.app.feature.sms.BankSmsParser.parse(
+            "SBIBNK",
+            "Rs. 2,000.00 withdrawn at SBI ATM from A/c XX3596 on 18-12-2026. Ref ATM998877."
+        )!!
+        val r2 = com.hisab360.app.feature.sms.SmsTransactionRecorder.recordParsedSms(
+            parsed = atmSms,
+            timestampMillis = now + 1000L,
+            userId = ledgerRepo.activeUserId(),
+            accounts = accounts,
+            cards = emptyList(),
+            loans = emptyList(),
+            prefs = prefs,
+            ledgerRepository = ledgerRepo,
+            duplicateDetector = duplicateDetector
+        )
+        assertTrue(r2 is com.hisab360.app.feature.sms.SmsRecordOutcome.Recorded)
+
+        // 3. EMI debit SMS without a configured loan must NOT crash Loan Payment
+        val emiSms = com.hisab360.app.feature.sms.BankSmsParser.parse(
+            "HDFCBK",
+            "Rs. 3,500.00 debited from A/c XX3596 towards Bajaj Finserv EMI on 18-12-2026. Ref EMI112233."
+        )!!
+        val r3 = com.hisab360.app.feature.sms.SmsTransactionRecorder.recordParsedSms(
+            parsed = emiSms,
+            timestampMillis = now + 2000L,
+            userId = ledgerRepo.activeUserId(),
+            accounts = accounts,
+            cards = emptyList(),
+            loans = emptyList(),
+            prefs = prefs,
+            ledgerRepository = ledgerRepo,
+            duplicateDetector = duplicateDetector
+        )
+        assertTrue(r3 is com.hisab360.app.feature.sms.SmsRecordOutcome.Recorded)
+
+        // 4. Clean UPI debit auto-adds directly as VERIFIED
+        val upiSms = com.hisab360.app.feature.sms.BankSmsParser.parse(
+            "SBIBNK",
+            "Rs. 250.00 debited from A/c XX3596 to VPA swiggy@icici via UPI. Ref 435198234112."
+        )!!
+        val r4 = com.hisab360.app.feature.sms.SmsTransactionRecorder.recordParsedSms(
+            parsed = upiSms,
+            timestampMillis = now + 3000L,
+            userId = ledgerRepo.activeUserId(),
+            accounts = accounts,
+            cards = emptyList(),
+            loans = emptyList(),
+            prefs = prefs,
+            ledgerRepository = ledgerRepo,
+            duplicateDetector = duplicateDetector
+        )
+        assertEquals(
+            com.hisab360.app.feature.sms.SmsRecordOutcome.Recorded(com.hisab360.app.core.database.VerificationStatus.VERIFIED),
+            r4
+        )
+
+        val (debits, credits) = ledgerRepo.getTrialBalance()
+        assertEquals(debits, credits)
+    }
 }
