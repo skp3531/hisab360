@@ -176,17 +176,55 @@ class DoubleEntryAccountingEngine @Inject constructor(
             }
 
             val originalEntries = ledgerDao.getEntriesForTransaction(transactionId)
-            val originalEntry = originalEntries.firstOrNull { !it.isReversal }
-                ?: error("No original journal entry found for $transactionId")
-
-            val originalLines = ledgerDao.getLinesForEntry(originalEntry.id)
-            val reversedLines = originalLines.map { line ->
-                JournalLineSpec(
-                    ledgerAccountId = line.ledgerAccountId,
-                    debitPaise = line.creditPaise,
-                    creditPaise = line.debitPaise,
-                    memo = "Reversal: ${line.memo}"
+            var originalEntry = originalEntries.firstOrNull { !it.isReversal }
+            val reversedLines: List<JournalLineSpec>
+            if (originalEntry != null) {
+                val originalLines = ledgerDao.getLinesForEntry(originalEntry.id)
+                reversedLines = originalLines.map { line ->
+                    JournalLineSpec(
+                        ledgerAccountId = line.ledgerAccountId,
+                        debitPaise = line.creditPaise,
+                        creditPaise = line.debitPaise,
+                        memo = "Reversal: ${line.memo}"
+                    )
+                }
+            } else {
+                // Reconstruct balanced journal lines when reversing a cloud-synced or migrated
+                // transaction whose original journal_entry was not materialized locally.
+                val reconstructedLines = buildJournalLinesForTransaction(
+                    userId = userId,
+                    txn = original,
+                    loanPrincipalPaise = 0L,
+                    loanInterestPaise = 0L,
+                    loanFeesPaise = 0L,
+                    now = now
                 )
+                val existingByIdem = ledgerDao.getEntryByIdempotencyKey(userId, "txn:${original.id}")
+                if (existingByIdem == null) {
+                    persistBalancedEntry(
+                        userId = userId,
+                        deviceId = deviceId,
+                        transactionId = original.id,
+                        idempotencyKey = "txn:${original.id}",
+                        entryDate = original.effectiveAt,
+                        description = "${original.type.name}: ${original.merchant.ifBlank { original.categoryName }}",
+                        isReversal = false,
+                        reversesEntryId = null,
+                        lineSpecs = reconstructedLines,
+                        now = now
+                    )
+                    originalEntry = ledgerDao.getEntryByIdempotencyKey(userId, "txn:${original.id}")
+                } else {
+                    originalEntry = existingByIdem
+                }
+                reversedLines = reconstructedLines.map { spec ->
+                    JournalLineSpec(
+                        ledgerAccountId = spec.ledgerAccountId,
+                        debitPaise = spec.creditPaise,
+                        creditPaise = spec.debitPaise,
+                        memo = "Reversal: ${spec.memo}"
+                    )
+                }
             }
 
             val reversalTxn = original.copy(
@@ -204,18 +242,20 @@ class DoubleEntryAccountingEngine @Inject constructor(
             transactionDao.upsert(reversalTxn)
             transactionDao.updateVerificationStatus(original.id, VerificationStatus.REVERSED, now)
 
-            persistBalancedEntry(
-                userId = userId,
-                deviceId = deviceId,
-                transactionId = reversalTxn.id,
-                idempotencyKey = "reversal:${original.id}",
-                entryDate = now,
-                description = "Reversal: $reason",
-                isReversal = true,
-                reversesEntryId = originalEntry.id,
-                lineSpecs = reversedLines,
-                now = now
-            )
+            if (ledgerDao.getEntryByIdempotencyKey(userId, "reversal:${original.id}") == null) {
+                persistBalancedEntry(
+                    userId = userId,
+                    deviceId = deviceId,
+                    transactionId = reversalTxn.id,
+                    idempotencyKey = "reversal:${original.id}",
+                    entryDate = now,
+                    description = "Reversal: $reason",
+                    isReversal = true,
+                    reversesEntryId = originalEntry?.id,
+                    lineSpecs = reversedLines,
+                    now = now
+                )
+            }
 
             applyEntityBalanceUpdates(original, sign = -1L, now = now)
             enqueueTransactionSync(reversalTxn, now)

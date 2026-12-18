@@ -554,4 +554,35 @@ class AccountingAndDatabaseTest {
         assertTrue(backupFile.exists() && backupFile.readText().contains("DMart"))
         assertTrue(prefs.getLastBackupTimestamp() > 0L)
     }
+
+    @Test
+    fun reversesCloudPulledTransactionWithoutLocalJournalEntry() = runBlocking {
+        ledgerRepo.ensureBootstrapped()
+        val now = System.currentTimeMillis()
+        val bank = ledgerRepo.createAccount("HDFC", "HDFC", AccountType.SAVINGS, "4821", 1_000_000L, now)
+
+        // Simulate a transaction pulled from cloud sync (no local journal_entry row)
+        val syncedTxn = com.hisab360.app.core.database.entity.TransactionEntity(
+            id = "cloud-txn-1",
+            userId = ledgerRepo.activeUserId(),
+            sourceAccountId = bank.id,
+            amountPaise = 25_000L,
+            type = TransactionType.EXPENSE,
+            categoryName = "Food",
+            merchant = "Cloud Cafe",
+            effectiveAt = now,
+            createdAt = now,
+            updatedAt = now
+        )
+        db.transactionDao().upsert(syncedTxn)
+
+        ledgerRepo.reverseTransaction(syncedTxn.id, "Reverse cloud entry")
+        val after = db.transactionDao().getById(syncedTxn.id)!!
+        assertEquals(com.hisab360.app.core.database.VerificationStatus.REVERSED, after.verificationStatus)
+        assertEquals(1_025_000L, db.accountDao().getById(bank.id)!!.currentBalancePaise)
+
+        val (debits, credits) = ledgerRepo.getTrialBalance()
+        assertTrue(debits > 0L)
+        assertEquals(debits, credits)
+    }
 }
